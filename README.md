@@ -41,3 +41,7 @@ Currently the only supported GitHub themes are:
 
 ![SpiralDark](examples/dark.gif#gh-dark-mode-only)
 ![SpriralLight](examples/light.gif#gh-light-mode-only)
+
+## Questions
+
+Have a question about using it? Ask in [Discussions](https://github.com/RohanFredriksson/GIF-to-Contribution/discussions/categories/q-a).
