@@ -125,39 +125,49 @@ pub struct Cells {
 /// so a cell half black and half white looks the grey it should), its grey
 /// value (averaged as stored, as the original tool did) and its opacity.
 pub fn downsample_rgba(rgba: &[u8], width: u32, height: u32, cols: u32, rows: u32) -> Cells {
-    let (w, h) = (width as usize, height as usize);
-    let (cols, rows) = (cols as usize, rows as usize);
-    let span = |i: usize, n: usize, len: usize| {
-        let start = i * len / n;
-        let end = ((i + 1) * len / n).max(start + 1).min(len);
-        (start.min(len - 1), end)
+    let (w, cols, rows) = (width as usize, cols as usize, rows as usize);
+    // Area weights: each cell covers an exact fractional span of source
+    // pixels, and pixels on its edges count for the part inside it (like
+    // OpenCV's INTER_AREA, which the Python version used).
+    let spans = |n: usize, len: u32| -> Vec<Vec<(usize, f32)>> {
+        let step = len as f64 / n as f64;
+        (0..n)
+            .map(|i| {
+                let (a, b) = (i as f64 * step, (i + 1) as f64 * step);
+                (a.floor() as usize..(b.ceil() as usize).min(len as usize))
+                    .map(|p| (p, ((p + 1) as f64).min(b) - (p as f64).max(a)))
+                    .filter(|&(_, wt)| wt > 1e-9)
+                    .map(|(p, wt)| (p, wt as f32))
+                    .collect()
+            })
+            .collect()
     };
+    let (xs, ys) = (spans(cols, width), spans(rows, height));
     let mut tone = vec![0; cols * rows];
     let mut luma = vec![0; cols * rows];
     let mut alpha = vec![0; cols * rows];
-    for r in 0..rows {
-        let (y0, y1) = span(r, rows, h);
-        for c in 0..cols {
-            let (x0, x1) = span(c, cols, w);
-            let (mut ysum, mut gsum, mut asum) = (0f32, 0f32, 0u64);
-            for y in y0..y1 {
-                let row = &rgba[(y * w + x0) * 4..(y * w + x1) * 4];
-                for px in row.as_chunks::<4>().0 {
-                    let a = px[3];
-                    if a > 0 {
-                        ysum += luminance([px[0], px[1], px[2]]) * a as f32;
-                        gsum += (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32) * a as f32;
-                        asum += a as u64;
+    for (r, ys) in ys.iter().enumerate() {
+        for (c, xs) in xs.iter().enumerate() {
+            let (mut ysum, mut gsum, mut asum, mut area) = (0f32, 0f32, 0f32, 0f32);
+            for &(y, wy) in ys {
+                for &(x, wx) in xs {
+                    let px = &rgba[(y * w + x) * 4..][..4];
+                    let wt = wx * wy;
+                    area += wt;
+                    let a = px[3] as f32 * wt;
+                    if a > 0.0 {
+                        ysum += luminance([px[0], px[1], px[2]]) * a;
+                        gsum += (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32) * a;
+                        asum += a;
                     }
                 }
             }
-            let n = ((y1 - y0) * (x1 - x0)) as u64;
             let i = r * cols + c;
-            if asum > 0 {
-                tone[i] = tone_of_luminance(ysum / asum as f32);
-                luma[i] = (gsum / asum as f32 / 255.0 * TONE_MAX as f32).round().min(TONE_MAX as f32) as u16;
+            if asum > 0.0 {
+                tone[i] = tone_of_luminance(ysum / asum);
+                luma[i] = (gsum / asum / 255.0 * TONE_MAX as f32).round().min(TONE_MAX as f32) as u16;
             }
-            alpha[i] = (asum / n) as u8;
+            alpha[i] = (asum / area + 1e-3).min(255.0) as u8;
         }
     }
     Cells { tone, luma, alpha }
