@@ -32,7 +32,7 @@ Both download the right binary for your computer from the [latest release](https
 | macOS 11+ | yes | yes (Apple Silicon) |
 | Windows 10+ | yes | yes |
 
-With Rust installed, `cargo binstall gif-to-contribution` fetches the same binaries, and `cargo install --git https://github.com/RohanFredriksson/GIF-to-Contribution` builds from source.
+With Rust installed, `cargo binstall --git https://github.com/RohanFredriksson/GIF-to-Contribution gif-to-contribution` fetches the same binaries, and `cargo install --git https://github.com/RohanFredriksson/GIF-to-Contribution` builds from source.
 
 GIF, APNG, WebP, PNG and JPEG input works on its own. To convert MP4, MOV, WebM or any other video format, also install [ffmpeg](https://ffmpeg.org/download.html) (`brew install ffmpeg`, `winget install ffmpeg`, or your Linux package manager).
 
@@ -156,6 +156,17 @@ GIF and WebP frame delays are rounded so the total running time stays exact, and
 - The colours follow GitHub's current palette.
 - Brightness maps to levels exactly as before (`--mapping classic`, the default). GIF input is now always read by its real colours (the Python version could read GIF frames by palette index instead), so results from GIFs can differ.
 
+## Compatibility
+
+Version numbers follow [semantic versioning](https://semver.org), and what counts as the interface is the command line, the Action's inputs and outputs, and **what the output looks like**:
+
+- Within a major version, the same input and options give the same picture in every release (v2.0, v2.1, ...). A mapping's results only change in a new major version. (Video read through ffmpeg can still differ slightly between ffmpeg versions.)
+- New looks arrive as new `--mapping` names or new options, in minor versions. Their defaults never change the result for people who don't use them.
+- Fixes that change output (for example a decoding bug) are listed in the [changelog](CHANGELOG.md) so you can decide whether to regenerate.
+- The Rust library inside the crate is not part of the interface and can change in any release.
+
+`tests/golden` holds reference results for every mapping and fails if any of them changes. A change there is a breaking change.
+
 ## Building from source
 
 ```bash
@@ -163,12 +174,14 @@ cargo build --release
 cargo test
 ```
 
+The mappings live in `src/mapping.rs` as three stages (measure, fit, assign); a `--mapping` name is a preset that combines them. To add a look, add a preset rather than changing an existing one, then record its reference results with `GOLDEN_UPDATE=1 cargo test --test golden` and add it to `tests/golden.rs`.
+
 WebP output uses libwebp, which is compiled from bundled C source (a C compiler is needed). Build with `--no-default-features` for a pure-Rust binary; its WebP files are several times larger.
 
 ### Releasing
 
-1. Set the new `version` in `Cargo.toml` and merge it to `master`.
-2. Publish a GitHub release tagged `v<version>` (for example `v2.0.0`).
+1. Set the new `version` in `Cargo.toml`. In `CHANGELOG.md`, give that version its own section with today's date (moving the entries from "Unreleased" into it), and merge to `master`.
+2. Publish a GitHub release tagged `v<version>` (for example `v2.0.0`), with that changelog section as the notes.
 
 The Release workflow checks that the tag matches `Cargo.toml`, builds and tests binaries for every platform, attaches them with their checksums to the release, and moves the major version tag (`v2`) to it so workflows using the action `@v2` pick it up.
 

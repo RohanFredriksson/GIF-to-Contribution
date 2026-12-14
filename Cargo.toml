@@ -8,6 +8,9 @@ license = "MIT"
 repository = "https://github.com/RohanFredriksson/GIF-to-Contribution"
 keywords = ["github", "readme", "contribution-graph", "gif", "svg"]
 categories = ["command-line-utilities", "multimedia::images"]
+# Distributed as release binaries and from git, not crates.io: the library
+# inside is not a stable interface (see src/lib.rs).
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"
@@ -29,7 +32,8 @@ lto = true
 codegen-units = 1
 strip = true
 
-# `cargo binstall gif-to-contribution` downloads the prebuilt release binary.
+# `cargo binstall --git <repo> gif-to-contribution` downloads the prebuilt
+# release binary.
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
 bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"

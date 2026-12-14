@@ -5,9 +5,9 @@ use std::time::Instant;
 use anyhow::{Result, bail};
 use clap::Parser;
 
-use gif_to_contribution::clip::{Mapping, normalize};
 use gif_to_contribution::encode::{self, Format, Options, SvgBudget};
-use gif_to_contribution::render::{Geometry, Levels, quantize};
+use gif_to_contribution::mapping::{Mapping, Preset, normalize, quantize};
+use gif_to_contribution::render::{Geometry, Levels};
 use gif_to_contribution::source::{self, DecodeOptions, Decoder};
 use gif_to_contribution::theme::Theme;
 
@@ -67,8 +67,8 @@ struct Cli {
     end: Option<f64>,
 
     /// How the video's brightness is fitted to the five contribution levels.
-    #[arg(long, value_enum, default_value_t = Mapping::Classic)]
-    mapping: Mapping,
+    #[arg(long, value_enum, default_value_t = Preset::Classic)]
+    mapping: Preset,
 
     /// Swap bright and dark: bright areas become empty cells.
     #[arg(long)]
@@ -167,7 +167,8 @@ fn run(cli: Cli) -> Result<()> {
         },
     )?;
     let decoded_frames = clip.frames.len();
-    let anim = normalize(&clip, cli.mapping, cli.invert);
+    let mapping = Mapping { invert: cli.invert, dither: cli.dither, ..cli.mapping.mapping() };
+    let anim = normalize(&clip, &mapping);
     eprintln!(
         "Read {} ({} after merging repeats) with the {decoder} decoder: {}x{} grid, {:.1}s long, took {:.2}s",
         plural(decoded_frames, "frame"),
@@ -183,7 +184,7 @@ fn run(cli: Cli) -> Result<()> {
     let opts = Options { geometry, scale: cli.scale };
 
     // Fit the tones to each theme's colours.
-    let levels: Vec<Levels> = themes.iter().map(|t| quantize(&anim, t, cli.dither)).collect();
+    let levels: Vec<Levels> = themes.iter().map(|t| quantize(&anim, t, &mapping)).collect();
 
     // Pick the format once, from the first theme, so every theme matches.
     let mut first_svg = None;
