@@ -4,7 +4,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 
 ## Unreleased
 
-## 2.0.0 - unreleased
+## 2.0.0 - 2026-12-14
 
 A rewrite of the Python script in Rust: much faster, smaller output, cells that match GitHub's graph, prebuilt binaries and a GitHub Action.
 
