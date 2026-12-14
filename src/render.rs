@@ -48,11 +48,23 @@ pub struct Levels {
     pub frames: Vec<LevelFrame>,
 }
 
-/// How far (on the 0-1 tone scale) a cell must move past the midpoint
+/// How far (on the 0-1 tone scale) a cell must move past the boundary
 /// between two levels before it switches. Stops cells near a boundary from
 /// flickering with noise, and makes files smaller; it costs almost nothing in
 /// accuracy (measured on test clips: tone error +1%, level changes -45%).
-const HYSTERESIS: f32 = 0.05;
+const HYSTERESIS: f32 = 0.025;
+/// How far a boundary may move from the midpoint between two levels to sit
+/// in a gap of the clip's tone histogram, as a fraction of the distance
+/// between the levels.
+const SNAP_RANGE: f32 = 0.4;
+/// A gap must be nearly empty to move the boundary into: at most this share
+/// of the cells found at the midpoint and at the peaks on either side of it.
+/// Distinct flat colours leave gaps far emptier than this (under 2% on test
+/// clips); the dips in real gradients and shading do not (7% and up), and
+/// moving the boundary there would flatten real detail.
+const SNAP_GAP: f32 = 0.05;
+const BINS: usize = 1000;
+const SMOOTH: usize = 10;
 /// The same for dithering, as a fraction of the dither threshold range.
 const DITHER_HYSTERESIS: f32 = 0.15;
 /// 4x4 Bayer matrix, as thresholds in (0, 1).
@@ -67,9 +79,53 @@ const BAYER: [[f32; 4]; 4] = {
     out
 };
 
+/// Boundaries between neighbouring levels (at tone positions `p`, sorted),
+/// on the 0-1 tone scale. Each starts at the midpoint and moves to the
+/// emptiest point of the clip's tone histogram nearby, if there is a clear
+/// gap. Flat colours that vary a little (compression noise, grids that do
+/// not line up with ours, anti-aliasing) then land on one level instead of
+/// splitting across two, which would look like speckle.
+fn boundaries(anim: &Animation, p: &[f32]) -> Vec<f32> {
+    let mut hist = vec![0f32; BINS];
+    for f in &anim.frames {
+        for &tone in &f.tones {
+            if tone != TRANSPARENT {
+                hist[(tone as usize * BINS / (TONE_MAX as usize + 1)).min(BINS - 1)] += 1.0;
+            }
+        }
+    }
+    let smooth: Vec<f32> =
+        (0..BINS).map(|b| hist[b.saturating_sub(SMOOTH)..(b + SMOOTH + 1).min(BINS)].iter().sum::<f32>()).collect();
+    let bin = |t: f32| ((t * BINS as f32) as usize).min(BINS - 1);
+    p.windows(2)
+        .map(|w| {
+            let mid = (w[0] + w[1]) / 2.0;
+            let reach = (w[1] - w[0]) * SNAP_RANGE;
+            let (from, to, m) = (bin(mid - reach), bin(mid + reach), bin(mid));
+            let best = (from..=to)
+                .min_by(|&a, &b| smooth[a].total_cmp(&smooth[b]).then(a.abs_diff(m).cmp(&b.abs_diff(m))))
+                .unwrap_or(m);
+            // Only a real gap between two groups of tones counts: the
+            // midpoint, and the busiest point on each side of the gap (within
+            // one level spacing of the midpoint), must all hold clearly more
+            // cells. A
+            // single lump of tones (a gentle gradient) keeps the midpoint, so
+            // its detail is not flattened onto one level.
+            let peak = |r: std::ops::Range<usize>| r.map(|i| smooth[i]).fold(0.0, f32::max);
+            let gap = smooth[best] / SNAP_GAP;
+            let real = smooth[m] >= gap
+                && peak(bin(mid - (w[1] - w[0]))..best) >= gap.max(f32::MIN_POSITIVE)
+                && peak(best + 1..bin(mid + (w[1] - w[0])) + 1) >= gap.max(f32::MIN_POSITIVE);
+            let to = (best as f32 + 0.5) / BINS as f32;
+            if real { to } else { mid }
+        })
+        .collect()
+}
+
 /// Map normalized tones to a theme's levels.
 ///
-/// Each cell gets the level whose colour is closest in perceived lightness,
+/// Each cell gets the level whose colour is closest in perceived lightness
+/// (with boundaries moved into gaps in the clip's tones, see [`boundaries`]),
 /// so the picture keeps its tones even though the theme's colours are not
 /// evenly spaced. A cell keeps its previous level unless the source has
 /// clearly moved past the boundary (hysteresis). With `dither`, tones between
@@ -81,8 +137,12 @@ pub fn quantize(anim: &Animation, theme: &Theme, dither: bool) -> Levels {
     let mut sorted: Vec<(f32, u8)> = (0..LEVELS).map(|l| (pos[l], l as u8)).collect();
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let p: Vec<f32> = sorted.iter().map(|s| s.0).collect();
-    let nearest =
-        |t: f32| -> usize { (0..p.len()).min_by(|&a, &b| (t - p[a]).abs().total_cmp(&(t - p[b]).abs())).unwrap() };
+    let b = boundaries(anim, &p);
+    let nearest = |t: f32| -> usize { b.iter().filter(|&&v| t >= v).count() };
+    // Whether `t` is still within level `l`'s range, widened by the hysteresis.
+    let holds = |l: usize, t: f32| -> bool {
+        (l == 0 || t >= b[l - 1] - HYSTERESIS) && (l == b.len() || t < b[l] + HYSTERESIS)
+    };
     let bracket = |t: f32| -> (usize, usize, f32) {
         let hi = p.iter().position(|&v| v > t).unwrap_or(p.len() - 1).max(1);
         let lo = hi - 1;
@@ -116,7 +176,7 @@ pub fn quantize(anim: &Animation, theme: &Theme, dither: bool) -> Levels {
             } else {
                 let n = nearest(t);
                 match prev {
-                    Some(prev) if (t - p[prev]).abs() - (t - p[n]).abs() <= HYSTERESIS => prev,
+                    Some(prev) if holds(prev, t) => prev,
                     _ => n,
                 }
             };
@@ -290,6 +350,32 @@ mod tests {
         // A clear move still switches straight away.
         let jump = tones(&[&[0.55], &[0.70], &[0.50]]);
         assert_eq!(levels_of(&quantize(&jump, &dark, false)), [vec![2], vec![3], vec![2]]);
+    }
+
+    #[test]
+    fn boundaries_move_into_gaps_between_flat_colours() {
+        let dark = Theme::builtin("dark").unwrap();
+        // Dark levels 3 (.73) and 4 (1) meet at .865. A flat bright colour
+        // whose cells scatter across .865 (specks, not a region), and a
+        // darker one at .65: one gap at .76.
+        let mut row: Vec<f32> = (0..200).map(|i| 0.82 + 0.18 * (i * 7 % 10) as f32 / 9.0).collect();
+        row.extend(std::iter::repeat_n(0.65, 100));
+        let l = quantize(&tones(&[&row]), &dark, false);
+        assert!(l.frames[0].levels[..200].iter().all(|&v| v == 4), "the bright colour stays one level");
+        assert!(l.frames[0].levels[200..].iter().all(|&v| v == 3));
+    }
+
+    #[test]
+    fn a_single_lump_of_tones_keeps_its_detail() {
+        let dark = Theme::builtin("dark").unwrap();
+        // A gentle gradient around .865 with nothing else: no gap to move to.
+        let row: Vec<f32> = (0..300).map(|i| 0.80 + 0.13 * i as f32 / 299.0).collect();
+        let l = quantize(&tones(&[&row]), &dark, false);
+        let lv = &l.frames[0].levels;
+        assert_eq!(lv[0], 3);
+        assert_eq!(lv[299], 4);
+        let edge = lv.iter().position(|&v| v == 4).unwrap() as f32 / 299.0 * 0.13 + 0.80;
+        assert!((edge - 0.865).abs() < 0.01, "boundary stays at the midpoint, found {edge}");
     }
 
     #[test]
