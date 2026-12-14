@@ -1,0 +1,102 @@
+name: Action
+
+# Runs the GitHub Action from this repository on every OS.
+on:
+  push:
+    paths: &action
+      - action.yml
+      - action/**
+      - install.sh
+      - install.ps1
+      - src/**
+      - Cargo.toml
+      - Cargo.lock
+      - tests/fixtures/**
+      - .github/workflows/action.yml
+  pull_request:
+    paths: *action
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  from-source:
+    name: Build from source (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: graph
+        with:
+          version: source
+          input: tests/fixtures/sample.gif
+          output: out/graph
+          args: --fps 10
+      - name: Check outputs
+        shell: bash
+        env:
+          FILES: ${{ steps.graph.outputs.files }}
+          MARKDOWN: ${{ steps.graph.outputs.markdown }}
+          FORMAT: ${{ steps.graph.outputs.format }}
+        run: |
+          set -x
+          test "$FORMAT" = svg
+          test "$(printf '%s\n' "$FILES" | wc -l | tr -d ' ')" = 2
+          grep -q '<svg' out/graph-dark.svg
+          grep -q '<svg' out/graph-light.svg
+          printf '%s\n' "$MARKDOWN" | grep -q 'out/graph-dark.svg#gh-dark-mode-only'
+
+  video-input:
+    name: Video input (installs ffmpeg if missing)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: graph
+        with:
+          version: source
+          input: tests/fixtures/sample.mp4
+          output: out/graph.gif
+          theme: halloween-dark
+      - name: Check output
+        run: |
+          test "${{ steps.graph.outputs.format }}" = gif
+          head -c 6 out/graph.gif | grep -q GIF89a
+
+  release-binary:
+    name: Download release binary (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is there a release yet?
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/latest" --silent 2>/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No release published yet; skipping the download test."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ./
+        if: steps.release.outputs.exists == 'true'
+        with:
+          version: latest
+          input: tests/fixtures/sample.gif
+          theme: dark
+          output: out/graph.svg
+      - name: Check output
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: grep -q '<svg' out/graph.svg

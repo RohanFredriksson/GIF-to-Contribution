@@ -93,6 +93,48 @@ Brightness in the video maps to brightness in the graph, so on light themes brig
 - If the output is too large, lower `--fps` (default 50) or `--cols` (default 53), or trim the clip with `--start`/`--end`.
 - `--cell`, `--gap` and `--radius` change the cell geometry, and `--scale 2` makes GIF/WebP output sharp on high-DPI screens.
 
+## Use it in a GitHub Action
+
+Skip installing anything: commit your video to your profile repository and let a workflow make the graph. Save this as `.github/workflows/contribution-graph.yml`:
+
+```yaml
+name: Contribution graph
+
+on:
+  push:
+    paths: [media/clip.mp4]   # regenerate when the video changes
+  workflow_dispatch:          # or run it by hand from the Actions tab
+
+permissions:
+  contents: write             # to commit the generated files
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: RohanFredriksson/GIF-to-Contribution@v2
+        with:
+          input: media/clip.mp4
+          output: assets/contribution
+          commit: true
+```
+
+It writes `assets/contribution-dark.svg` and `assets/contribution-light.svg`, commits them, and shows the Markdown for your README in the run's summary.
+
+| Input | Default | |
+|---|---|---|
+| `input` | (required) | Video or animation in your repository. |
+| `output` | `contribution` | Output path; the theme name is added when there are several themes. |
+| `theme` | `github` | Themes or pairs, comma-separated (see [Themes](#themes)). |
+| `format` | `auto` | `auto`, `svg`, `webp` or `gif`. |
+| `args` | | Any other options, e.g. `--fps 24 --invert --start 2 --end 8`. |
+| `commit` | `false` | Commit and push the generated files. |
+| `commit-message` | `Update contribution graph animation` | |
+| `version` | release matching the action tag, else latest | A release such as `v2.0.0`, or `source` to build from the action's code. |
+
+Outputs: `files` (one path per line), `markdown` and `format`. The action works on Linux, macOS and Windows runners, and installs ffmpeg itself when the input is a video.
+
 ## How it works
 
 1. Each frame is decoded and shrunk to the grid size (53 columns by default) straight away: ffmpeg does this itself for video, and a built-in decoder handles GIF, PNG and WebP. From then on a frame is only a couple of kilobytes, whatever the input resolution.
@@ -124,7 +166,7 @@ WebP output uses libwebp, which is compiled from bundled C source (a C compiler 
 1. Set the new `version` in `Cargo.toml` and merge it to `master`.
 2. Publish a GitHub release tagged `v<version>` (for example `v2.0.0`).
 
-The Release workflow checks that the tag matches `Cargo.toml`, builds and tests binaries for every platform, and attaches them with their checksums to the release.
+The Release workflow checks that the tag matches `Cargo.toml`, builds and tests binaries for every platform, attaches them with their checksums to the release, and moves the major version tag (`v2`) to it so workflows using the action `@v2` pick it up.
 
 ## Questions
 
