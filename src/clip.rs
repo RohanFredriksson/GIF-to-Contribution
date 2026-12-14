@@ -89,7 +89,7 @@ pub fn downsample_rgba(rgba: &[u8], width: u32, height: u32, cols: u32, rows: u3
             let (mut lsum, mut asum) = (0u64, 0u64);
             for y in y0..y1 {
                 let row = &rgba[(y * w + x0) * 4..(y * w + x1) * 4];
-                for px in row.chunks_exact(4) {
+                for px in row.as_chunks::<4>().0 {
                     let a = px[3] as u64;
                     let l = (299 * px[0] as u64 + 587 * px[1] as u64 + 114 * px[2] as u64) / 1000;
                     lsum += l * a;
