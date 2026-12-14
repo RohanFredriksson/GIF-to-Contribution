@@ -156,7 +156,13 @@ fn helpful_errors() {
 fn mapping_options() {
     let dir = temp_dir("mapping");
     let input = sample_gif(&dir);
-    for extra in [&["--mapping", "fixed"][..], &["--mapping", "equalize"], &["--dither"], &["--invert"]] {
+    for extra in [
+        &["--mapping", "stretch"][..],
+        &["--mapping", "fixed"],
+        &["--mapping", "equalize"],
+        &["--dither"],
+        &["--invert"],
+    ] {
         let out = dir.join("out.svg");
         let mut args = vec![input.to_str().unwrap(), "-t", "dark", "-o", out.to_str().unwrap()];
         args.extend_from_slice(extra);

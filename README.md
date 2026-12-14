@@ -84,12 +84,12 @@ Choose with `-f`/`--format`, or give the output file an extension (`-o graph.web
 
 `light`, `dark`, `halloween-light`, `halloween-dark`, `winter-light`, `winter-dark`, or a pair at once: `github` (the default), `halloween`, `winter`. Combine them with commas: `-t dark,halloween-dark`.
 
-Brightness in the video maps to brightness in the graph, so on light themes bright areas become empty cells and dark areas become dark green. Use `--invert` to swap this.
+Bright areas of the video become the most active (greenest) cells and black stays empty, in every theme, just like the Python version. Use `--invert` to swap this.
 
 ### Getting a good result
 
-- Clear shapes and strong contrast work best; colour is fine, only brightness is used.
-- The default (`--mapping auto`) stretches the clip's brightness range so every level gets used, which suits dim or washed-out footage too. `--mapping fixed` keeps absolute brightness (black is always the darkest level), and `--mapping equalize` spreads cells evenly across all five levels.
+- Clear shapes and strong contrast work best (black-and-white footage is ideal); colour is fine, only brightness is used.
+- The default (`--mapping classic`) is the original look: brightness split into five equal bands, so edges stay crisp. For dim, washed-out or photographic footage, try the perceptual mappings, which match each cell's perceived lightness to the theme's colours and keep more shading at the cost of softer edges: `--mapping stretch` stretches the clip's brightness range so every level gets used, `--mapping fixed` keeps absolute brightness, and `--mapping equalize` spreads cells evenly across all five levels.
 - `--dither` draws in-between shades as a fixed pattern of the two nearest levels. Gradients come out smoother, but the result looks busier and less like a real contribution graph.
 - If the output is too large, lower `--fps` (default 50) or `--cols` (default 53), or trim the clip with `--start`/`--end`.
 - `--cell`, `--gap` and `--radius` change the cell geometry, and `--scale 2` makes GIF/WebP output sharp on high-DPI screens.
@@ -138,9 +138,9 @@ Outputs: `files` (one path per line), `markdown` and `format`. The action works 
 
 ## How it works
 
-1. Each frame is decoded and shrunk to the grid size (53 columns by default) straight away: ffmpeg does most of this for video, and a built-in decoder handles GIF, PNG and WebP. Each cell's pixels are averaged as light (in linear colour) and converted to perceived lightness, so a cell that is half black and half white gets the grey it actually looks like. From then on a frame is only a few kilobytes, whatever the input resolution.
-2. The clip's lightness range is stretched to use every level, once for the whole clip so it never pumps between frames.
-3. Each cell takes the theme colour closest to it in perceived lightness. The five colours of a theme are not evenly spaced (in the dark theme, the darker levels are close together), so this keeps the picture's tones far better than splitting brightness into five equal bands. A cell only changes level when the video clearly crosses the boundary, so noise does not make cells flicker. Where the video has distinct flat colours with an empty gap in brightness between them, the boundary moves into that gap, so a colour that varies slightly (from compression, or a grid that does not line up with ours) lands on one level instead of speckling across two.
+1. Each frame is decoded and shrunk to the grid size (53 columns by default) straight away: ffmpeg does most of this for video, and a built-in decoder handles GIF, PNG and WebP. From then on a frame is only a few kilobytes, whatever the input resolution.
+2. With the default `classic` mapping, each cell's grey value is its pixels' plain average, and the nearest of five equal bands (0, 64, 128, 192, 255) gives its level, exactly as the Python version did.
+3. The perceptual mappings (`stretch`, `fixed`, `equalize`) work differently. They average each cell's pixels as light (in linear colour) and convert the result to perceived lightness. `stretch` then stretches the clip's range to use every level, once for the whole clip so it never pumps between frames. Each cell takes the theme colour closest to it in perceived lightness. The five colours of a theme are not evenly spaced (in the dark theme, the darker levels are close together), so this keeps the picture's tones far better than splitting brightness into five equal bands. A cell only changes level when the video clearly crosses the boundary, so noise does not make cells flicker. Where the video has distinct flat colours with an empty gap in brightness between them, the boundary moves into that gap, so a colour that varies slightly (from compression, or a grid that does not line up with ours) lands on one level instead of speckling across two.
 4. Consecutive identical frames are merged.
 5. The encoder writes only what changes. In the SVG, each cell is a `<rect>` with a CSS keyframe animation, and cells with the same timeline share one animation. GIF and WebP frames contain only the area that changed since the previous frame.
 
@@ -154,6 +154,7 @@ GIF and WebP frame delays are rounded so the total running time stays exact, and
 - The output is SVG unless you ask for another format (`-o contribution.gif` gives you a GIF as before).
 - Cells use GitHub's real size and spacing (10px cells, 3px gaps) instead of 11px cells with 8px gaps, so the output is about 70% as wide as before (686px for 53 columns).
 - The colours follow GitHub's current palette.
+- Brightness maps to levels exactly as before (`--mapping classic`, the default). GIF input is now always read by its real colours (the Python version could read GIF frames by palette index instead), so results from GIFs can differ.
 
 ## Building from source
 

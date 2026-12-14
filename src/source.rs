@@ -105,8 +105,8 @@ fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Res
         if clip.frames.is_empty() {
             (clip.cols, clip.rows) = grid_size(img.width(), img.height(), opts.cols, opts.rows);
         }
-        let (tone, alpha) = downsample_rgba(img.as_raw(), img.width(), img.height(), clip.cols, clip.rows);
-        clip.frames.push(CellFrame { tone, alpha, duration_ms });
+        let c = downsample_rgba(img.as_raw(), img.width(), img.height(), clip.cols, clip.rows);
+        clip.frames.push(CellFrame { tone: c.tone, luma: c.luma, alpha: c.alpha, duration_ms });
     };
 
     match frames {
@@ -263,8 +263,8 @@ fn decode_ffmpeg(path: &Path, opts: &DecodeOptions) -> Result<CellClip> {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => return Err(e).context("reading frames from ffmpeg"),
         }
-        let (tone, alpha) = downsample_rgba(&buf, w, h, cols, rows);
-        frames.push(CellFrame { tone, alpha, duration_ms: 1000.0 / fps });
+        let c = downsample_rgba(&buf, w, h, cols, rows);
+        frames.push(CellFrame { tone: c.tone, luma: c.luma, alpha: c.alpha, duration_ms: 1000.0 / fps });
     }
     let status = child.wait()?;
     let errors = errors.join().unwrap_or_default();

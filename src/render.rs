@@ -64,6 +64,8 @@ const SNAP_RANGE: f32 = 0.4;
 /// moving the boundary there would flatten real detail.
 const SNAP_GAP: f32 = 0.05;
 const BINS: usize = 1000;
+/// Grey values (0-255) of the five levels in the classic mapping.
+const CLASSIC_BANDS: [f32; LEVELS] = [0.0, 64.0, 128.0, 192.0, 255.0];
 const SMOOTH: usize = 10;
 /// The same for dithering, as a fraction of the dither threshold range.
 const DITHER_HYSTERESIS: f32 = 0.15;
@@ -132,16 +134,25 @@ fn boundaries(anim: &Animation, p: &[f32]) -> Vec<f32> {
 /// two levels are drawn as a fixed pattern of both (ordered dithering), which
 /// shows smooth gradients at the cost of a busier look.
 pub fn quantize(anim: &Animation, theme: &Theme, dither: bool) -> Levels {
-    // Levels sorted by tone position, darkest first.
-    let pos = theme.tone_positions();
+    // Levels sorted by tone position, darkest first. Classic bands are grey
+    // values 0, 64, 128, 192 and 255 for levels 0-4 in every theme.
+    let pos = if anim.bands { CLASSIC_BANDS.map(|v| v / 255.0) } else { theme.tone_positions() };
     let mut sorted: Vec<(f32, u8)> = (0..LEVELS).map(|l| (pos[l], l as u8)).collect();
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let p: Vec<f32> = sorted.iter().map(|s| s.0).collect();
-    let b = boundaries(anim, &p);
+    // Classic keeps the original's plain nearest-band rule: whole grey values
+    // up to 32 are level 0, up to 96 level 1, up to 160 level 2, up to 223
+    // level 3. No boundary moves and no hysteresis.
+    let b = if anim.bands {
+        p.windows(2).map(|w| (((w[0] + w[1]) * 255.0 / 2.0).floor() + 0.5) / 255.0).collect()
+    } else {
+        boundaries(anim, &p)
+    };
+    let hysteresis = if anim.bands { 0.0 } else { HYSTERESIS };
     let nearest = |t: f32| -> usize { b.iter().filter(|&&v| t >= v).count() };
     // Whether `t` is still within level `l`'s range, widened by the hysteresis.
     let holds = |l: usize, t: f32| -> bool {
-        (l == 0 || t >= b[l - 1] - HYSTERESIS) && (l == b.len() || t < b[l] + HYSTERESIS)
+        (l == 0 || t >= b[l - 1] - hysteresis) && (l == b.len() || t < b[l] + hysteresis)
     };
     let bracket = |t: f32| -> (usize, usize, f32) {
         let hi = p.iter().position(|&v| v > t).unwrap_or(p.len() - 1).max(1);
@@ -324,6 +335,7 @@ mod tests {
                     duration_ms: 100.0,
                 })
                 .collect(),
+            bands: false,
         }
     }
 
@@ -339,6 +351,20 @@ mod tests {
         assert_eq!(levels_of(&dark), [vec![0, 1, 1, 2, 3, 4, 0]]);
         let light = quantize(&a, &Theme::builtin("light").unwrap(), false);
         assert_eq!(levels_of(&light), [vec![4, 4, 3, 2, 1, 0, 0]]);
+    }
+
+    #[test]
+    fn classic_bands_match_the_original_tool() {
+        // Whole grey values at each side of every band edge, the same level
+        // in both themes: 32 | 33, 96 | 97, 160 | 161, 223 | 224.
+        let grey = |v: f32| v / 255.0 + 1e-5;
+        let row: Vec<f32> = [0.0, 32.0, 33.0, 96.0, 97.0, 160.0, 161.0, 223.0, 224.0, 255.0].map(grey).to_vec();
+        let mut a = tones(&[&row]);
+        a.bands = true;
+        for theme in ["dark", "light"] {
+            let l = quantize(&a, &Theme::builtin(theme).unwrap(), false);
+            assert_eq!(levels_of(&l), [vec![0, 0, 1, 1, 2, 2, 3, 3, 4, 4]], "{theme}");
+        }
     }
 
     #[test]

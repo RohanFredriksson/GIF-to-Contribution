@@ -67,7 +67,7 @@ struct Cli {
     end: Option<f64>,
 
     /// How the video's brightness is fitted to the five contribution levels.
-    #[arg(long, value_enum, default_value_t = Mapping::Auto)]
+    #[arg(long, value_enum, default_value_t = Mapping::Classic)]
     mapping: Mapping,
 
     /// Swap bright and dark: bright areas become empty cells.

@@ -1,10 +1,11 @@
 //! The video reduced to one tone per cell per frame.
 //!
-//! Decoding produces a [`CellClip`]: each cell's perceived lightness (CIE L*,
-//! from a linear-light average of the pixels it covers) and opacity.
-//! [`normalize`] fits the clip's tones to the full 0-1 range once for the whole
-//! clip, giving a theme-independent [`Animation`]. Each theme then snaps the
-//! tones to its own five colours (see `render::quantize`).
+//! Decoding produces a [`CellClip`]: for each cell, its plain grey value
+//! (the classic measure), its perceived lightness (CIE L*, from a
+//! linear-light average of the pixels it covers) and its opacity.
+//! [`normalize`] turns these into one theme-independent [`Animation`] of
+//! tones, as the chosen [`Mapping`] says. Each theme then maps the tones to
+//! its five levels (see `render::quantize`).
 
 use std::sync::LazyLock;
 
@@ -24,6 +25,9 @@ const OPAQUE_ALPHA: u8 = 64;
 pub struct CellFrame {
     /// Perceived lightness per cell (0..=TONE_MAX), row-major.
     pub tone: Vec<u16>,
+    /// Grey value per cell (0..=TONE_MAX): Rec. 601 luma averaged as stored,
+    /// without converting to light first, as the original tool measured it.
+    pub luma: Vec<u16>,
     /// Average opacity per cell (0-255).
     pub alpha: Vec<u8>,
     pub duration_ms: f64,
@@ -48,6 +52,9 @@ pub struct Animation {
     pub cols: u32,
     pub rows: u32,
     pub frames: Vec<Frame>,
+    /// Tones are grey values for five equal bands (the classic mapping), not
+    /// lightness to match against the theme's colours.
+    pub bands: bool,
 }
 
 impl Animation {
@@ -59,18 +66,23 @@ impl Animation {
 /// How the clip's tones are fitted to the theme's five levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Mapping {
-    /// Stretch the clip's own lightness range to use every level (at most 3x,
-    /// so flat, noisy footage is not exaggerated). Right for almost anything.
-    Auto,
-    /// Keep absolute lightness: black is always the darkest level and white
-    /// the brightest, however dim or bright the clip is.
+    /// The original look: grey value split into five equal bands, black is
+    /// empty and white the top level in every theme. Crisp on high-contrast
+    /// footage, which is what the tool is made for.
+    Classic,
+    /// Match perceived lightness to the theme's colours, stretching the
+    /// clip's own range to use every level (at most 3x). Keeps more detail
+    /// in dim, washed-out or photographic footage, but edges look softer.
+    Stretch,
+    /// Match perceived lightness to the theme's colours, unstretched: black
+    /// is always the darkest colour and white the lightest.
     Fixed,
     /// Spread cells evenly over all levels (histogram equalization). Shows
     /// the most detail, but changes the overall look.
     Equalize,
 }
 
-/// `auto` stretches the range between these percentiles of all cells...
+/// `stretch` stretches the range between these percentiles of all cells...
 const AUTO_LOW: f64 = 0.001;
 const AUTO_HIGH: f64 = 0.999;
 /// ...but by no more than 1 / AUTO_MIN_RANGE.
@@ -101,10 +113,18 @@ pub fn luminance(rgb: [u8; 3]) -> f32 {
     0.2126 * lin[rgb[0] as usize] + 0.7152 * lin[rgb[1] as usize] + 0.0722 * lin[rgb[2] as usize]
 }
 
-/// Average an RGBA image down to a tone/alpha grid. Pixels are averaged as
-/// light (in linear space, weighted by opacity), then converted to perceived
-/// lightness, so a cell half black and half white looks the grey it should.
-pub fn downsample_rgba(rgba: &[u8], width: u32, height: u32, cols: u32, rows: u32) -> (Vec<u16>, Vec<u8>) {
+/// Per-cell values from [`downsample_rgba`].
+pub struct Cells {
+    pub tone: Vec<u16>,
+    pub luma: Vec<u16>,
+    pub alpha: Vec<u8>,
+}
+
+/// Average an RGBA image down to a grid of cells, weighting pixels by
+/// opacity. Gives each cell's lightness (averaged as light, in linear space,
+/// so a cell half black and half white looks the grey it should), its grey
+/// value (averaged as stored, as the original tool did) and its opacity.
+pub fn downsample_rgba(rgba: &[u8], width: u32, height: u32, cols: u32, rows: u32) -> Cells {
     let (w, h) = (width as usize, height as usize);
     let (cols, rows) = (cols as usize, rows as usize);
     let span = |i: usize, n: usize, len: usize| {
@@ -113,28 +133,34 @@ pub fn downsample_rgba(rgba: &[u8], width: u32, height: u32, cols: u32, rows: u3
         (start.min(len - 1), end)
     };
     let mut tone = vec![0; cols * rows];
+    let mut luma = vec![0; cols * rows];
     let mut alpha = vec![0; cols * rows];
     for r in 0..rows {
         let (y0, y1) = span(r, rows, h);
         for c in 0..cols {
             let (x0, x1) = span(c, cols, w);
-            let (mut ysum, mut asum) = (0f32, 0u64);
+            let (mut ysum, mut gsum, mut asum) = (0f32, 0f32, 0u64);
             for y in y0..y1 {
                 let row = &rgba[(y * w + x0) * 4..(y * w + x1) * 4];
                 for px in row.as_chunks::<4>().0 {
                     let a = px[3];
                     if a > 0 {
                         ysum += luminance([px[0], px[1], px[2]]) * a as f32;
+                        gsum += (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32) * a as f32;
                         asum += a as u64;
                     }
                 }
             }
             let n = ((y1 - y0) * (x1 - x0)) as u64;
-            tone[r * cols + c] = if asum == 0 { 0 } else { tone_of_luminance(ysum / asum as f32) };
-            alpha[r * cols + c] = (asum / n) as u8;
+            let i = r * cols + c;
+            if asum > 0 {
+                tone[i] = tone_of_luminance(ysum / asum as f32);
+                luma[i] = (gsum / asum as f32 / 255.0 * TONE_MAX as f32).round().min(TONE_MAX as f32) as u16;
+            }
+            alpha[i] = (asum / n) as u8;
         }
     }
-    (tone, alpha)
+    Cells { tone, luma, alpha }
 }
 
 /// Resample to at most `fps` frames per second, choosing whichever source frame
@@ -186,8 +212,8 @@ pub fn normalize(clip: &CellClip, mapping: Mapping, invert: bool) -> Animation {
 
     let max = TONE_MAX as f64;
     let lut: Vec<u16> = match mapping {
-        Mapping::Fixed => (0..=TONE_MAX).collect(),
-        Mapping::Auto => {
+        Mapping::Fixed | Mapping::Classic => (0..=TONE_MAX).collect(),
+        Mapping::Stretch => {
             let (mut lo, mut hi) = (percentile(AUTO_LOW), percentile(AUTO_HIGH));
             let min_range = AUTO_MIN_RANGE * max;
             if hi - lo < min_range {
@@ -210,13 +236,15 @@ pub fn normalize(clip: &CellClip, mapping: Mapping, invert: bool) -> Animation {
         }
     };
 
+    let bands = mapping == Mapping::Classic;
     let mut frames: Vec<Frame> = Vec::with_capacity(clip.frames.len());
     for f in &clip.frames {
-        let tones: Vec<u16> = (0..f.tone.len())
+        let source = if bands { &f.luma } else { &f.tone };
+        let tones: Vec<u16> = (0..source.len())
             .map(|i| match (opaque(f, i), invert) {
                 (false, _) => TRANSPARENT,
-                (true, false) => lut[f.tone[i] as usize],
-                (true, true) => TONE_MAX - lut[f.tone[i] as usize],
+                (true, false) => lut[source[i] as usize],
+                (true, true) => TONE_MAX - lut[source[i] as usize],
             })
             .collect();
         match frames.last_mut() {
@@ -224,7 +252,7 @@ pub fn normalize(clip: &CellClip, mapping: Mapping, invert: bool) -> Animation {
             _ => frames.push(Frame { tones, duration_ms: f.duration_ms }),
         }
     }
-    Animation { cols: clip.cols, rows: clip.rows, frames }
+    Animation { cols: clip.cols, rows: clip.rows, frames, bands }
 }
 
 /// Integer frame delays in `unit_ms` units that add up to the true running
@@ -253,7 +281,7 @@ mod tests {
             rows: 1,
             frames: tones
                 .iter()
-                .map(|t| CellFrame { tone: t.to_vec(), alpha: vec![255; t.len()], duration_ms: ms })
+                .map(|t| CellFrame { tone: t.to_vec(), luma: t.to_vec(), alpha: vec![255; t.len()], duration_ms: ms })
                 .collect(),
         }
     }
@@ -270,17 +298,30 @@ mod tests {
     #[test]
     fn mixed_cells_average_as_light() {
         // Half black, half white: luminance 0.5, which looks like L* 76, not 50.
+        // The classic grey value is the plain average: 50%.
         let rgba = [0, 0, 0, 255, 255, 255, 255, 255];
-        let (t, a) = downsample_rgba(&rgba, 2, 1, 1, 1);
-        assert_eq!(a[0], 255);
-        assert!((t[0] as i32 - 7607).abs() < 5, "{}", t[0]);
+        let c = downsample_rgba(&rgba, 2, 1, 1, 1);
+        assert_eq!(c.alpha[0], 255);
+        assert!((c.tone[0] as i32 - 7607).abs() < 5, "{}", c.tone[0]);
+        assert_eq!(c.luma[0], 5000);
         // Transparent pixels do not darken the cell, only lower its opacity.
         let rgba = [0, 0, 0, 0, 255, 255, 255, 255];
-        let (t, a) = downsample_rgba(&rgba, 2, 1, 1, 1);
-        assert_eq!((t[0], a[0]), (TONE_MAX, 127));
+        let c = downsample_rgba(&rgba, 2, 1, 1, 1);
+        assert_eq!((c.tone[0], c.luma[0], c.alpha[0]), (TONE_MAX, TONE_MAX, 127));
         // Upscaling a 1x1 source still works.
-        let (t, _) = downsample_rgba(&rgba[4..], 1, 1, 3, 2);
-        assert_eq!(t, [TONE_MAX; 6]);
+        let c = downsample_rgba(&rgba[4..], 1, 1, 3, 2);
+        assert_eq!(c.tone, [TONE_MAX; 6]);
+    }
+
+    #[test]
+    fn classic_uses_grey_values_as_they_are() {
+        let mut c = clip(&[&[0, 0, 0]], 100.0);
+        c.frames[0].luma = vec![0, 5000, TONE_MAX];
+        let a = normalize(&c, Mapping::Classic, false);
+        assert!(a.bands);
+        assert_eq!(a.frames[0].tones, [0, 5000, TONE_MAX]);
+        assert_eq!(normalize(&c, Mapping::Classic, true).frames[0].tones, [TONE_MAX, 5000, 0]);
+        assert!(!normalize(&c, Mapping::Fixed, false).bands);
     }
 
     #[test]
@@ -291,29 +332,29 @@ mod tests {
     }
 
     #[test]
-    fn auto_stretches_to_full_range() {
+    fn stretch_uses_full_range() {
         let c = clip(&[&[3000, 4000, 5000, 6000, 7000]], 100.0);
-        let t = &normalize(&c, Mapping::Auto, false).frames[0].tones;
+        let t = &normalize(&c, Mapping::Stretch, false).frames[0].tones;
         assert_eq!(t.first(), Some(&0));
         assert_eq!(t[2], 5000);
         assert_eq!(t.last(), Some(&TONE_MAX));
     }
 
     #[test]
-    fn auto_limits_stretch_on_flat_footage() {
+    fn stretch_is_limited_on_flat_footage() {
         // A 10% range is widened to 35% around its middle, not blown up to 100%.
         let c = clip(&[&[4500, 5000, 5500]], 100.0);
-        let t = &normalize(&c, Mapping::Auto, false).frames[0].tones;
+        let t = &normalize(&c, Mapping::Stretch, false).frames[0].tones;
         assert_eq!(t[1], 5000);
         assert!(t[0] > 3000 && t[2] < 7000, "{t:?}");
     }
 
     #[test]
-    fn auto_keeps_small_bright_objects() {
+    fn stretch_keeps_small_bright_objects() {
         // A bright object covering 1% of cells is not treated as an outlier.
         let mut tones = vec![0u16; 99];
         tones.push(TONE_MAX);
-        let t = &normalize(&clip(&[&tones], 100.0), Mapping::Auto, false).frames[0].tones;
+        let t = &normalize(&clip(&[&tones], 100.0), Mapping::Stretch, false).frames[0].tones;
         assert_eq!(t[99], TONE_MAX);
     }
 
