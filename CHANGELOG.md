@@ -6,7 +6,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 
 ### Added
 
-- A [web page](https://rohanfredriksson.github.io/GIF-to-Contribution/) that converts in the browser, with no install and no upload. It runs the same engine compiled to WebAssembly, so its SVG and GIF files are identical to the command line's. Videos are decoded by the browser, so any format it plays works without ffmpeg.
+- A [web page](https://rohanfredriksson.github.io/GIF-to-Contribution/) that converts in the browser, with no install and no upload. It runs the same engine compiled to WebAssembly, so its SVG and GIF files are identical to the command line's. Videos are decoded by the browser, so any format it plays works without ffmpeg. It shares the look of [rohanfredriksson.github.io](https://rohanfredriksson.github.io/) and links back to it.
 
 ## 2.0.0 - 2026-12-14
 

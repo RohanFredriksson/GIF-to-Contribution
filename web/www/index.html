@@ -5,25 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GIF to Contribution Graph</title>
 <meta name="description" content="Turn a video or GIF into an animation that looks like the GitHub contribution graph, for your profile README. Runs in your browser.">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='0' y='0' width='7' height='7' rx='1.5' fill='%2356d364'/%3E%3Crect x='9' y='0' width='7' height='7' rx='1.5' fill='%23196c2e'/%3E%3Crect x='0' y='9' width='7' height='7' rx='1.5' fill='%232ea043'/%3E%3Crect x='9' y='9' width='7' height='7' rx='1.5' fill='%23033a16'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Lora:wght@500&display=swap">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header class="top">
-  <div class="wrap top-row">
-    <a class="brand" href="./">
-      <svg class="logo" viewBox="0 0 23 23" aria-hidden="true"><rect x="0" y="0" width="10" height="10" rx="2" class="l4"/><rect x="13" y="0" width="10" height="10" rx="2" class="l2"/><rect x="0" y="13" width="10" height="10" rx="2" class="l3"/><rect x="13" y="13" width="10" height="10" rx="2" class="l1"/></svg>
-      GIF to Contribution Graph
-    </a>
-    <a class="gh" href="https://github.com/RohanFredriksson/GIF-to-Contribution">GitHub</a>
-  </div>
+<header class="site-header">
+  <nav class="nav" aria-label="Main">
+    <a class="brand" href="https://rohanfredriksson.github.io/">Rohan&nbsp;Fredriksson</a>
+    <ul class="nav-links">
+      <li class="nav-extra"><a class="nav-link" href="https://rohanfredriksson.github.io/#about">About</a></li>
+      <li><a class="nav-link" href="https://rohanfredriksson.github.io/#projects">Projects</a></li>
+      <li class="nav-extra"><a class="nav-link" href="https://rohanfredriksson.github.io/#contact">Contact</a></li>
+    </ul>
+  </nav>
 </header>
 
-<main class="wrap">
-  <p class="lede">Turn a video or GIF into an animation that looks like the GitHub contribution graph, for your profile README. Everything runs in your browser: your file is never uploaded.</p>
+<section class="page-intro">
+  <div class="section-inner">
+    <nav class="tool-nav" aria-label="GIF to Contribution Graph">
+      <ul>
+        <li><a href="./" aria-current="page">Converter</a></li>
+        <li><a href="https://github.com/RohanFredriksson/GIF-to-Contribution#install">Command line <span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://github.com/RohanFredriksson/GIF-to-Contribution#use-it-in-a-github-action">GitHub Action <span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://github.com/RohanFredriksson/GIF-to-Contribution">Source <span aria-hidden="true">↗</span></a></li>
+      </ul>
+    </nav>
+    <h1 class="page-title">
+      <svg class="logo" viewBox="0 0 23 23" aria-hidden="true"><rect x="0" y="0" width="10" height="10" rx="2" class="l4"/><rect x="13" y="0" width="10" height="10" rx="2" class="l2"/><rect x="0" y="13" width="10" height="10" rx="2" class="l3"/><rect x="13" y="13" width="10" height="10" rx="2" class="l1"/></svg>
+      GIF to Contribution Graph
+    </h1>
+    <p class="page-lede">Turn a video or GIF into an animation that looks like the GitHub contribution graph, for your profile README. Everything runs in your browser: your file is never uploaded.</p>
+  </div>
+</section>
 
+<main class="tool">
+  <div class="section-inner">
   <div class="layout">
     <form id="settings" class="panel" autocomplete="off" onsubmit="return false">
       <section class="group">
@@ -105,10 +126,18 @@
       </section>
     </section>
   </div>
+  <p class="meta"><span id="version"></span>. MIT licence.</p>
+  </div>
 </main>
 
-<footer class="wrap foot">
-  <span id="version"></span> · <a href="https://github.com/RohanFredriksson/GIF-to-Contribution">Source</a> · MIT licence
+<footer class="footer">
+  <div class="footer-bottom">
+    <p class="footer-name">Rohan Fredriksson<span class="footer-role">, software engineer in Sydney</span></p>
+    <ul class="footer-links">
+      <li><a href="https://www.linkedin.com/in/rohanfredriksson/">LinkedIn</a></li>
+      <li><a href="https://github.com/RohanFredriksson">GitHub</a></li>
+    </ul>
+  </div>
 </footer>
 </body>
 </html>
