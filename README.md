@@ -5,7 +5,7 @@ Turn any video or GIF into an animation that looks exactly like the GitHub contr
 ![Spiral](examples/spiral-dark.svg#gh-dark-mode-only)
 ![Spiral](examples/spiral-light.svg#gh-light-mode-only)
 
-- **Matches GitHub:** 10px cells, 3px gaps, rounded corners and the current contribution colours from GitHub's own design tokens.
+- **Matches GitHub:** 10px cells, 3px gaps, 2px rounded corners, the faint 1px cell border, and the current contribution colours from GitHub's own design tokens, checked against a live profile page.
 - **Small files:** animated SVG by default. A 10 second clip that used to be a 3 MB GIF is now a 620 KB SVG, and only 65 KB to download because GitHub serves SVG gzipped. Long or busy clips switch to WebP automatically.
 - **Fast:** a 10 second 30 fps clip takes about half a second (the old Python version took 8 seconds).
 - **One binary:** no Python, no virtual environment. Install ffmpeg as well if you want to read MP4 and other video files.

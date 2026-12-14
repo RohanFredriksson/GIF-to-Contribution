@@ -4,18 +4,21 @@ use crate::clip::{Animation, TRANSPARENT};
 use crate::theme::{LEVELS, Theme};
 
 /// Cell layout in CSS pixels. The defaults match the contribution graph on
-/// github.com: 10px cells, 3px apart, 2px corner radius, 1px inset outline.
+/// github.com: 10px cells, 3px apart, 2px corner radius, and a 1px
+/// translucent border inside the cell. (Measured from a live profile page:
+/// `width/height: 10px`, `border-spacing: 3px`, `border-radius: 2px`,
+/// `border: 1px solid` with box-sizing that keeps it inside the 10px.)
 #[derive(Clone, Copy, Debug)]
 pub struct Geometry {
     pub cell: f64,
     pub gap: f64,
     pub radius: f64,
-    pub outline: f64,
+    pub border: f64,
 }
 
 impl Default for Geometry {
     fn default() -> Self {
-        Geometry { cell: 10.0, gap: 3.0, radius: 2.0, outline: 1.0 }
+        Geometry { cell: 10.0, gap: 3.0, radius: 2.0, border: 1.0 }
     }
 }
 
@@ -55,7 +58,7 @@ pub fn level_frames(anim: &Animation, theme: &Theme) -> Vec<LevelFrame> {
     out
 }
 
-/// Palette index layout: 0 = transparent, 1..=5 = cell fill, 6..=10 = outline.
+/// Palette index layout: 0 = transparent, 1..=5 = cell fill, 6..=10 = border.
 pub fn palette(theme: &Theme) -> Vec<[u8; 3]> {
     let mut p = vec![[0, 0, 0]];
     p.extend(theme.levels);
@@ -77,7 +80,7 @@ pub struct Rasterizer {
     pub height: u32,
     cell_px: u32,
     pitch_px: u32,
-    /// Per pixel of one cell: 0 outside, 1 fill, 2 outline.
+    /// Per pixel of one cell: 0 outside, 1 fill, 2 border.
     tile: Vec<u8>,
     cols: u32,
     /// Coordinates of patches are rounded down to a multiple of this.
@@ -92,7 +95,7 @@ impl Rasterizer {
         let pitch_px = ((geom.cell + geom.gap) * s).round() as u32;
         let width = pitch_px * anim.cols - (pitch_px - cell_px);
         let height = pitch_px * anim.rows - (pitch_px - cell_px);
-        let (r, o) = (geom.radius * s, geom.outline * s);
+        let (r, o) = (geom.radius * s, geom.border * s);
 
         // Is the centre of pixel (x, y) inside the rounded square inset by `inset`?
         let inside = |x: u32, y: u32, inset: f64| {
@@ -151,14 +154,14 @@ impl Rasterizer {
         for &i in &changed {
             let (cx, cy) = cell_xy(i);
             let level = levels[i];
-            let (fill, outline) = (1 + level, 1 + LEVELS as u8 + level);
+            let (fill, border) = (1 + level, 1 + LEVELS as u8 + level);
             for ty in 0..self.cell_px {
                 let row = ((cy + ty - y0) * w + (cx - x0)) as usize;
                 let tile_row = (ty * self.cell_px) as usize;
                 for tx in 0..self.cell_px as usize {
                     match self.tile[tile_row + tx] {
                         1 => pixels[row + tx] = fill,
-                        2 => pixels[row + tx] = outline,
+                        2 => pixels[row + tx] = border,
                         _ => {}
                     }
                 }
@@ -178,11 +181,18 @@ mod tests {
     }
 
     #[test]
+    fn defaults_match_github() {
+        let g = Geometry::default();
+        assert_eq!((g.cell, g.gap, g.radius, g.border), (10.0, 3.0, 2.0, 1.0));
+        assert_eq!(g.pitch(), 13.0);
+    }
+
+    #[test]
     fn github_geometry() {
         let r = Rasterizer::new(&anim(53, 7), &Geometry::default(), 1, 1);
         // 53 columns of 10px cells with 3px gaps.
         assert_eq!((r.width, r.height), (53 * 13 - 3, 7 * 13 - 3));
-        // Corners are cut, edges are outline, the middle is fill.
+        // Corners are cut, edges are border, the middle is fill.
         assert_eq!(r.tile[0], 0);
         assert_eq!(r.tile[5], 2);
         assert_eq!(r.tile[5 * 10 + 5], 1);

@@ -14,7 +14,7 @@ pub struct Theme {
     pub name: String,
     /// Fill colour for contribution levels 0 (none) to 4 (most).
     pub levels: [[u8; 3]; LEVELS],
-    /// The translucent 1px inset outline GitHub draws around every cell.
+    /// The translucent 1px border GitHub draws inside every cell.
     pub border: [u8; 4],
 }
 
@@ -74,11 +74,11 @@ impl Theme {
     }
 
     /// A custom theme from five comma-separated colours, optionally followed by
-    /// a sixth colour for the cell outline (with alpha, e.g. `#1f23280d`).
+    /// a sixth colour for the cell border (with alpha, e.g. `#1f23280d`).
     pub fn custom(spec: &str) -> Result<Theme> {
         let parts: Vec<_> = spec.split(',').map(str::trim).collect();
         if parts.len() != LEVELS && parts.len() != LEVELS + 1 {
-            bail!("--colors needs {LEVELS} colours (levels 0-4), plus an optional outline colour");
+            bail!("--colors needs {LEVELS} colours (levels 0-4), plus an optional border colour");
         }
         let mut levels = [[0; 3]; LEVELS];
         for (level, hex) in levels.iter_mut().zip(&parts) {
@@ -105,7 +105,7 @@ impl Theme {
         order
     }
 
-    /// The outline colour composited over a level's fill (for raster output,
+    /// The border colour composited over a level's fill (for raster output,
     /// where every pixel has to be opaque).
     pub fn border_over(&self, level: usize) -> [u8; 3] {
         let a = self.border[3] as f32 / 255.0;
@@ -172,6 +172,15 @@ mod tests {
         assert_eq!(names("github"), ["light", "dark"]);
         assert_eq!(names("HalloweenDark"), ["halloween-dark"]);
         assert!(Theme::resolve("nope").is_err());
+    }
+
+    #[test]
+    fn dark_matches_github() {
+        // Computed styles measured on a github.com profile in dark mode.
+        let t = Theme::builtin("dark").unwrap();
+        let measured = [[21, 27, 35], [3, 58, 22], [25, 108, 46], [46, 160, 67], [86, 211, 100]];
+        assert_eq!(t.levels, measured);
+        assert_eq!(t.border, [1, 4, 9, 0x0d]); // rgba(1, 4, 9, 0.05)
     }
 
     #[test]

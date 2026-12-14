@@ -154,9 +154,9 @@ pub fn svg(anim: &Animation, theme: &Theme, geom: &Geometry) -> String {
     }
     s.push_str("</style>");
 
-    // The outline is a stroke centred on a rect inset by half its width, so it
-    // lands exactly inside the cell like GitHub's `outline-offset: -1px`.
-    let o = geom.outline;
+    // The border is a stroke centred on a rect inset by half its width, so it
+    // lands exactly inside the cell like GitHub's `border-offset: -1px`.
+    let o = geom.border;
     let _ = write!(
         s,
         r#"<g stroke="{}" stroke-opacity="{}" stroke-width="{}">"#,

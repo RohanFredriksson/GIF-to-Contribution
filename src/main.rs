@@ -39,7 +39,7 @@ struct Cli {
     theme: Vec<String>,
 
     /// Custom colours instead of a theme: five colours for levels 0-4, and
-    /// optionally a sixth for the cell outline, e.g.
+    /// optionally a sixth for the cell border, e.g.
     /// "#eff2f5,#aceebb,#4ac26b,#2da44e,#116329".
     #[arg(long, conflicts_with = "theme")]
     colors: Option<String>,
