@@ -163,12 +163,22 @@ struct Probe {
     width: u32,
     height: u32,
     fps: Option<f64>,
+    /// Whether the pixel format can hold transparency.
+    alpha: bool,
+}
+
+/// Whether an ffmpeg pixel format name has an alpha channel (or, for `pal8`
+/// as used by GIF, may have transparent palette entries).
+fn has_alpha(pix_fmt: &str) -> bool {
+    pix_fmt == "pal8"
+        || ["yuva", "gbrap", "ya8", "ya16"].iter().any(|p| pix_fmt.starts_with(p))
+        || ["rgba", "bgra", "argb", "abgr"].iter().any(|p| pix_fmt.contains(p))
 }
 
 fn probe(path: &Path) -> Result<Probe> {
     let out = Command::new("ffprobe")
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
-        .arg("stream=width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio:stream_tags=rotate:stream_side_data=rotation")
+        .arg("stream=width,height,pix_fmt,avg_frame_rate,r_frame_rate,sample_aspect_ratio:stream_tags=rotate:stream_side_data=rotation")
         .args(["-of", "default=nw=1"])
         .arg(path)
         .output()
@@ -197,7 +207,8 @@ fn probe(path: &Path) -> Result<Probe> {
         std::mem::swap(&mut width, &mut height);
     }
     let fps = ratio(get("avg_frame_rate")).or(ratio(get("r_frame_rate")));
-    Ok(Probe { width, height, fps })
+    let alpha = get("pix_fmt").is_some_and(has_alpha);
+    Ok(Probe { width, height, fps, alpha })
 }
 
 /// Pixels per cell (in each direction) that ffmpeg hands over.
@@ -210,9 +221,16 @@ fn decode_ffmpeg(path: &Path, opts: &DecodeOptions) -> Result<CellClip> {
 
     // ffmpeg shrinks frames to 4x the grid in RGBA (keeping transparency);
     // the last step to one value per cell happens here, averaging in linear
-    // light, which ffmpeg's scaler does not do.
+    // light, which ffmpeg's scaler does not do. The scaler does not weight
+    // by alpha either, so with transparency the colour hidden under clear
+    // pixels would bleed into the cells: premultiply first, undo it after.
+    // (Only then: the extra full-size RGBA step triples the decode time.)
     let (w, h) = (cols * SUBSAMPLE, rows * SUBSAMPLE);
-    let filter = format!("fps={fps},scale={w}:{h}:flags=area,format=rgba");
+    let filter = if info.alpha {
+        format!("fps={fps},format=rgba,premultiply=inplace=1,scale={w}:{h}:flags=area,unpremultiply=inplace=1")
+    } else {
+        format!("fps={fps},scale={w}:{h}:flags=area,format=rgba")
+    };
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-v", "error", "-nostdin"]);
     if let Some(start) = opts.start {

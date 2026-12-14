@@ -111,6 +111,40 @@ fn ffmpeg_input() {
 }
 
 #[test]
+fn ffmpeg_ignores_colour_under_transparent_pixels() {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    // Dark stripes in a transparent field whose hidden colour is white, as
+    // in a GIF of a contribution graph: 8x8 pixels per cell, so ffmpeg has to
+    // shrink it and mix clear pixels with dark ones. Both decoders must see
+    // dark cells at half coverage, with no white bleeding in.
+    let dir = temp_dir("alpha");
+    let input = dir.join("input.gif");
+    let mut data = Vec::new();
+    {
+        let palette = [0x16, 0x1b, 0x22, 255, 255, 255];
+        let mut enc = gif::Encoder::new(&mut data, 424, 320, &palette).unwrap();
+        let px: Vec<u8> = (0..424 * 320).map(|i| (i % 424 % 2) as u8).collect();
+        let mut frame = gif::Frame::from_indexed_pixels(424, 320, px, Some(1));
+        frame.delay = 10;
+        enc.write_frame(&frame).unwrap();
+    }
+    std::fs::write(&input, data).unwrap();
+    let svg = |decoder: &str| {
+        let out = dir.join(format!("{decoder}.svg"));
+        let args = [input.to_str().unwrap(), "-t", "dark", "--mapping", "fixed", "--decoder", decoder];
+        let (ok, _, stderr) = run(&[&args[..], &["-o", out.to_str().unwrap()]].concat());
+        assert!(ok, "{decoder}: {stderr}");
+        std::fs::read_to_string(out).unwrap()
+    };
+    let builtin = svg("builtin");
+    assert!(builtin.contains("fill:#033a16") && !builtin.contains("#196c2e"), "{builtin:.300}");
+    assert_eq!(svg("ffmpeg"), builtin);
+}
+
+#[test]
 fn helpful_errors() {
     let (ok, _, stderr) = run(&["missing.gif"]);
     assert!(!ok && stderr.contains("not found"), "{stderr}");
