@@ -12,13 +12,29 @@ Turn any video or GIF into an animation that looks exactly like the GitHub contr
 
 ## Install
 
-With Rust installed ([rustup.rs](https://rustup.rs)):
+**macOS and Linux:**
 
 ```bash
-cargo install --git https://github.com/RohanFredriksson/GIF-to-Contribution
+curl -fsSL https://raw.githubusercontent.com/RohanFredriksson/GIF-to-Contribution/master/install.sh | sh
 ```
 
-GIF, APNG, WebP, PNG and JPEG input works on its own. For MP4, MOV, WebM and any other video format, also install [ffmpeg](https://ffmpeg.org/download.html) and make sure it is on your `PATH`.
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/RohanFredriksson/GIF-to-Contribution/master/install.ps1 | iex
+```
+
+Both download the right binary for your computer from the [latest release](https://github.com/RohanFredriksson/GIF-to-Contribution/releases/latest), check its checksum, and put it on your `PATH`. You can also download an archive from the releases page yourself. Builds are available for:
+
+| | x86_64 (Intel/AMD) | ARM64 |
+|---|---|---|
+| Linux (any distribution, static binary) | yes | yes |
+| macOS 11+ | yes | yes (Apple Silicon) |
+| Windows 10+ | yes | yes |
+
+With Rust installed, `cargo binstall gif-to-contribution` fetches the same binaries, and `cargo install --git https://github.com/RohanFredriksson/GIF-to-Contribution` builds from source.
+
+GIF, APNG, WebP, PNG and JPEG input works on its own. To convert MP4, MOV, WebM or any other video format, also install [ffmpeg](https://ffmpeg.org/download.html) (`brew install ffmpeg`, `winget install ffmpeg`, or your Linux package manager).
 
 ## Usage
 
@@ -102,6 +118,13 @@ cargo test
 ```
 
 WebP output uses libwebp, which is compiled from bundled C source (a C compiler is needed). Build with `--no-default-features` for a pure-Rust binary; its WebP files are several times larger.
+
+### Releasing
+
+1. Set the new `version` in `Cargo.toml` and merge it to `master`.
+2. Publish a GitHub release tagged `v<version>` (for example `v2.0.0`).
+
+The Release workflow checks that the tag matches `Cargo.toml`, builds and tests binaries for every platform, and attaches them with their checksums to the release.
 
 ## Questions
 
