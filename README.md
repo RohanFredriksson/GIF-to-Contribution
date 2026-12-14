@@ -10,6 +10,8 @@ Turn any video or GIF into an animation that looks exactly like the GitHub contr
 - **Fast:** a 10 second 30 fps clip takes about half a second (the old Python version took 8 seconds).
 - **One binary:** no Python, no virtual environment. Install ffmpeg as well if you want to read MP4 and other video files.
 
+**[Try it in your browser](https://rohanfredriksson.github.io/GIF-to-Contribution/)** without installing anything. The page runs the same engine (compiled to WebAssembly) and makes the same files, and your video never leaves your computer.
+
 ## Install
 
 **macOS and Linux:**
@@ -178,12 +180,26 @@ The mappings live in `src/mapping.rs` as three stages (measure, fit, assign); a 
 
 WebP output uses libwebp, which is compiled from bundled C source (a C compiler is needed). Build with `--no-default-features` for a pure-Rust binary; its WebP files are several times larger.
 
+### The web page
+
+`web/` is the [in-browser version](https://rohanfredriksson.github.io/GIF-to-Contribution/): the library compiled to WebAssembly with a small page around it. GIF, PNG, WebP and JPEG go through the same decoder as the command line; other videos are decoded by the browser and their frames passed in. SVG and GIF output is byte-for-byte the same as the command line's. WebP is larger, because libwebp is not available there.
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130   # must match web/Cargo.toml
+web/build.sh                                       # writes web/dist
+cargo build --release && node web/test.mjs         # compares it with the command line
+python3 -m http.server -d web/dist                 # then open http://localhost:8000
+```
+
+The "Web page" workflow checks it on every push and publishes `master` to GitHub Pages (Settings > Pages > Source must be set to "GitHub Actions").
+
 ### Releasing
 
 1. Set the new `version` in `Cargo.toml`. In `CHANGELOG.md`, give that version its own section with today's date (moving the entries from "Unreleased" into it), and merge to `master`.
 2. Publish a GitHub release tagged `v<version>` (for example `v2.0.0`), with that changelog section as the notes.
 
-The Release workflow checks that the tag matches `Cargo.toml`, builds and tests binaries for every platform, attaches them with their checksums to the release, and moves the major version tag (`v2`) to it so workflows using the action `@v2` pick it up.
+The Release workflow checks that the tag matches `Cargo.toml`, builds and tests binaries for every platform, attaches them with their checksums to the release, and moves the major version tag (`v2`) to it so workflows using the action `@v2` pick it up. The web page is republished from `master` when step 1 is merged, and shows the new version number.
 
 ## Questions
 

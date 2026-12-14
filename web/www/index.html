@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GIF to Contribution Graph</title>
+<meta name="description" content="Turn a video or GIF into an animation that looks like the GitHub contribution graph, for your profile README. Runs in your browser.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='0' y='0' width='7' height='7' rx='1.5' fill='%2356d364'/%3E%3Crect x='9' y='0' width='7' height='7' rx='1.5' fill='%23196c2e'/%3E%3Crect x='0' y='9' width='7' height='7' rx='1.5' fill='%232ea043'/%3E%3Crect x='9' y='9' width='7' height='7' rx='1.5' fill='%23033a16'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="./">
+      <svg class="logo" viewBox="0 0 23 23" aria-hidden="true"><rect x="0" y="0" width="10" height="10" rx="2" class="l4"/><rect x="13" y="0" width="10" height="10" rx="2" class="l2"/><rect x="0" y="13" width="10" height="10" rx="2" class="l3"/><rect x="13" y="13" width="10" height="10" rx="2" class="l1"/></svg>
+      GIF to Contribution Graph
+    </a>
+    <a class="gh" href="https://github.com/RohanFredriksson/GIF-to-Contribution">GitHub</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="lede">Turn a video or GIF into an animation that looks like the GitHub contribution graph, for your profile README. Everything runs in your browser: your file is never uploaded.</p>
+
+  <div class="layout">
+    <form id="settings" class="panel" autocomplete="off" onsubmit="return false">
+      <section class="group">
+        <h2>Input</h2>
+        <label id="drop" class="drop" for="file">
+          <input id="file" type="file" accept="image/gif,image/png,image/webp,image/jpeg,video/*">
+          <span class="drop-main">Drop a GIF or video here, or <u>choose a file</u></span>
+          <span class="drop-sub">GIF, PNG, WebP, JPEG, or any video your browser plays</span>
+        </label>
+        <p class="file-row" id="file-row" hidden><span id="file-name"></span> <button type="button" id="change" class="link">Change</button></p>
+        <button type="button" id="example" class="link">Try the example spiral</button>
+      </section>
+
+      <section class="group">
+        <h2>Look</h2>
+        <label class="field">Theme
+          <select id="theme" name="theme"></select>
+        </label>
+        <label class="field" id="colors-field" hidden>Colours for levels 0–4 (and optional border)
+          <input id="colors" name="colors" type="text" spellcheck="false" placeholder="#eff2f5,#aceebb,#4ac26b,#2da44e,#116329">
+        </label>
+        <label class="field">Mapping
+          <select id="mapping" name="mapping"></select>
+        </label>
+        <p class="hint" id="mapping-hint"></p>
+        <label class="check"><input type="checkbox" id="invert" name="invert"> Invert (bright areas become empty)</label>
+        <label class="check"><input type="checkbox" id="dither" name="dither"> Dither in-between shades</label>
+      </section>
+
+      <section class="group">
+        <h2>Output</h2>
+        <label class="field">Format
+          <select id="format" name="format">
+            <option value="auto">Auto (SVG, or WebP if too large)</option>
+            <option value="svg">SVG</option>
+            <option value="webp">WebP</option>
+            <option value="gif">GIF</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="hidpi" name="hidpi"> Sharp on high-DPI screens (GIF and WebP)</label>
+      </section>
+
+      <section class="group">
+        <h2>Size and timing</h2>
+        <div class="row">
+          <label class="field">Columns <input id="cols" name="cols" type="number" min="1" max="400" value="53" data-decode></label>
+          <label class="field">Rows <input id="rows" name="rows" type="number" min="1" max="400" placeholder="auto" data-decode></label>
+        </div>
+        <div class="row">
+          <label class="field">Start (s) <input id="start" name="start" type="number" min="0" step="0.1" placeholder="0" data-decode></label>
+          <label class="field">End (s) <input id="end" name="end" type="number" min="0" step="0.1" placeholder="end" data-decode></label>
+        </div>
+        <label class="field">Frame rate (fps) <input id="fps" name="fps" type="number" min="1" max="50" placeholder="auto" data-decode></label>
+        <p class="hint">GitHub's graph is 53 columns by 7 rows; leave rows empty to keep the input's shape. For video, auto is 30 fps; for GIFs, their own timing up to 50 fps.</p>
+      </section>
+    </form>
+
+    <section class="results" aria-live="polite">
+      <div id="status" class="status">Choose a file to start, or try the example.</div>
+      <div id="progress" class="progress" hidden><div class="bar"></div><button type="button" id="cancel" class="link">Cancel</button></div>
+      <p id="summary" class="summary" hidden></p>
+      <div id="previews" class="previews"></div>
+
+      <section id="readme" class="readme" hidden>
+        <h2>Add it to your profile</h2>
+        <ol>
+          <li>Download the files above and commit them to your profile repository (the one named after your username).</li>
+          <li>Paste this into its <code>README.md</code>. GitHub shows each viewer the version for their theme.</li>
+        </ol>
+        <div class="row">
+          <label class="field">Folder in the repository <input id="dir" type="text" placeholder="e.g. assets" spellcheck="false"></label>
+          <label class="field">File name <input id="stem" type="text" value="contribution" spellcheck="false"></label>
+        </div>
+        <div class="code">
+          <pre id="markdown"></pre>
+          <button type="button" id="copy" class="btn">Copy</button>
+        </div>
+        <p class="hint">To keep it up to date without this page, the <a href="https://github.com/RohanFredriksson/GIF-to-Contribution#use-it-in-a-github-action">GitHub Action</a> or the <a href="https://github.com/RohanFredriksson/GIF-to-Contribution#install">command-line tool</a> make the same files. The command-line tool writes smaller WebP files.</p>
+      </section>
+    </section>
+  </div>
+</main>
+
+<footer class="wrap foot">
+  <span id="version"></span> · <a href="https://github.com/RohanFredriksson/GIF-to-Contribution">Source</a> · MIT licence
+</footer>
+</body>
+</html>

@@ -2,3 +2,5 @@
 *.mp4
 /dist
 !tests/fixtures/*.mp4
+/web/target
+/web/dist
