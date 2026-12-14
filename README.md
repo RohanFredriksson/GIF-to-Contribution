@@ -1,46 +1,107 @@
 # GIF-to-Contribution
 
-## Description
+Turn any video or GIF into an animation that looks exactly like the GitHub contribution graph, ready to drop into your profile README. Want to see a really cool example? Check out my [profile](https://github.com/RohanFredriksson).
 
-Ever wanted to have a cool stylised GIF to put into your GitHub profile README.md files? Well I did! So I created a program that takes any video and creates GIF inspired by the GitHub contribution graph. Also if you want to see a really cool example of this check out my [profile](https://github.com/RohanFredriksson).
+![Spiral](examples/spiral-dark.svg#gh-dark-mode-only)
+![Spiral](examples/spiral-light.svg#gh-light-mode-only)
 
-## Dependencies
+- **Matches GitHub:** 10px cells, 3px gaps, rounded corners and the current contribution colours from GitHub's own design tokens.
+- **Small files:** animated SVG by default. A 10 second clip that used to be a 3 MB GIF is now a 620 KB SVG, and only 65 KB to download because GitHub serves SVG gzipped. Long or busy clips switch to WebP automatically.
+- **Fast:** a 10 second 30 fps clip takes about half a second (the old Python version took 8 seconds).
+- **One binary:** no Python, no virtual environment. Install ffmpeg as well if you want to read MP4 and other video files.
 
- - [NumPy](https://numpy.org/install/)
- - [Pillow](https://pypi.org/project/Pillow/)
- - [opencv-python](https://pypi.org/project/opencv-python/)
- - [alive_progress](https://github.com/rsalmei/alive-progress)
+## Install
 
-## How to Use
+With Rust installed ([rustup.rs](https://rustup.rs)):
 
-1. Ensure that you have all required dependencies for this project. The required dependencies are listed above.
-2. Clone the repository
+```bash
+cargo install --git https://github.com/RohanFredriksson/GIF-to-Contribution
 ```
-git clone https://github.com/RohanFredriksson/GIF-to-Contribution.git
-```
-3. Get a video that you wish to turn into a contribution graph. Usually black and white videos work best. The current file formats that are supported are: **.mp4**, **.gif**
-4. Run the python script generate.py. This will create a GIF for your chosen video in your chosen theme.
-```
-python3 generator.py input [-h] [-t THEME] [-o OUTPUT]
-```
-5. To display your GIFs in your README files, do the following
-```
-![SpiralDark](examples/dark.gif#gh-dark-mode-only)
-![SpriralLight](examples/light.gif#gh-light-mode-only)
-```
-This makes sure that the GIF that is shown matches the current theme of the user viewing your README.
 
-## Themes
-Currently the only supported GitHub themes are:
- - **Light**
- - **Dark**
- - **HalloweenLight**
- - **HalloweenDark**
+GIF, APNG, WebP, PNG and JPEG input works on its own. For MP4, MOV, WebM and any other video format, also install [ffmpeg](https://ffmpeg.org/download.html) and make sure it is on your `PATH`.
 
-## Examples
+## Usage
 
-![SpiralDark](examples/dark.gif#gh-dark-mode-only)
-![SpriralLight](examples/light.gif#gh-light-mode-only)
+```bash
+gif-to-contribution video.mp4
+```
+
+This writes `contribution-light.svg` and `contribution-dark.svg`, and prints the Markdown to put in your README:
+
+```markdown
+![Contribution graph](contribution-dark.svg#gh-dark-mode-only)
+![Contribution graph](contribution-light.svg#gh-light-mode-only)
+```
+
+GitHub shows whichever one matches the viewer's theme.
+
+More examples:
+
+```bash
+# Halloween colours, written to assets/spooky-halloween-{light,dark}.svg
+gif-to-contribution clip.gif -t halloween -o assets/spooky
+
+# Only the dark theme, as a GIF, from seconds 2 to 8 of the video
+gif-to-contribution clip.mp4 -t dark -o graph.gif --start 2 --end 8
+
+# A real contribution-graph strip: 53 weeks x 7 days
+gif-to-contribution clip.mp4 --rows 7
+
+# Your own colours (levels 0-4)
+gif-to-contribution clip.mp4 --colors "#ebedf0,#9be9a8,#40c463,#30a14e,#216e39"
+```
+
+Run `gif-to-contribution --help` for every option.
+
+### Output formats
+
+| Format | When to use it |
+|---|---|
+| `auto` (default) | SVG, unless the SVG would be over 1 MiB gzipped (`--svg-budget`); then WebP. |
+| `svg` | Vector, so it stays sharp at any zoom, and usually the smallest. GitHub serves it gzipped. |
+| `webp` | Lossless animated WebP. Compresses long or busy clips better than SVG. |
+| `gif` | Largest, but plays absolutely everywhere. |
+
+Choose with `-f`/`--format`, or give the output file an extension (`-o graph.webp`).
+
+### Themes
+
+`light`, `dark`, `halloween-light`, `halloween-dark`, `winter-light`, `winter-dark`, or a pair at once: `github` (the default), `halloween`, `winter`. Combine them with commas: `-t dark,halloween-dark`.
+
+Brightness in the video maps to brightness in the graph, so on light themes bright areas become empty cells and dark areas become dark green. Use `--invert` to swap this.
+
+### Getting a good result
+
+- High-contrast, black-and-white videos work best.
+- `--mapping stretch` helps dim or washed-out footage by using its full brightness range; `--mapping quantile` spreads cells evenly across all five levels.
+- If the output is too large, lower `--fps` (default 50) or `--cols` (default 53), or trim the clip with `--start`/`--end`.
+- `--cell`, `--gap` and `--radius` change the cell geometry, and `--scale 2` makes GIF/WebP output sharp on high-DPI screens.
+
+## How it works
+
+1. Each frame is decoded and shrunk to the grid size (53 columns by default) straight away: ffmpeg does this itself for video, and a built-in decoder handles GIF, PNG and WebP. From then on a frame is only a couple of kilobytes, whatever the input resolution.
+2. Cell brightness is split into the five contribution levels, and consecutive identical frames are merged.
+3. The encoder writes only what changes. In the SVG, each cell is a `<rect>` with a CSS keyframe animation, and cells with the same timeline share one animation. GIF and WebP frames contain only the area that changed since the previous frame.
+
+GIF and WebP frame delays are rounded so the total running time stays exact, and are never under 20 ms (browsers slow shorter frames down to 100 ms).
+
+## Upgrading from the Python version
+
+`generate.py` has been replaced by the `gif-to-contribution` command. The `-t` and `-o` options still work, and the old theme names (`halloweenlight`, `halloweendark`) are still accepted. Differences:
+
+- Both a light and a dark version are written by default.
+- The output is SVG unless you ask for another format (`-o contribution.gif` gives you a GIF as before).
+- Cells use GitHub's real size and spacing (10px cells, 3px gaps) instead of 11px cells with 8px gaps, so the output is about 70% as wide as before (686px for 53 columns).
+- The colours follow GitHub's current palette.
+
+## Building from source
+
+```bash
+cargo build --release
+cargo test
+```
+
+WebP output uses libwebp, which is compiled from bundled C source (a C compiler is needed). Build with `--no-default-features` for a pure-Rust binary; its WebP files are several times larger.
 
 ## Questions
 
