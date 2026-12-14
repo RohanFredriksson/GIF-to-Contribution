@@ -5,9 +5,10 @@ use std::time::Instant;
 use anyhow::{Result, bail};
 use clap::Parser;
 
-use gif_to_contribution::encode::{self, Format, Options, SvgBudget};
-use gif_to_contribution::mapping::{Mapping, Preset, normalize, quantize};
-use gif_to_contribution::render::{Geometry, Levels};
+use gif_to_contribution::encode::{self, Format, Options};
+use gif_to_contribution::mapping::{Mapping, Preset};
+use gif_to_contribution::pipeline::{self, Settings};
+use gif_to_contribution::render::Geometry;
 use gif_to_contribution::source::{self, DecodeOptions, Decoder};
 use gif_to_contribution::theme::Theme;
 
@@ -85,7 +86,7 @@ struct Cli {
 
     /// Largest gzipped SVG, in KiB, that `--format auto` will keep before
     /// switching to WebP.
-    #[arg(long, default_value_t = 1024)]
+    #[arg(long, default_value_t = pipeline::DEFAULT_SVG_BUDGET_KIB)]
     svg_budget: usize,
 
     /// Which decoder reads the input.
@@ -110,9 +111,6 @@ const AFTER_HELP: &str = "Examples:
   gif-to-contribution clip.gif -t halloween -o assets/spooky
   gif-to-contribution clip.mp4 -t dark -o graph.webp --start 2 --end 8";
 
-/// SVGs bigger than this are slow for browsers regardless of compression.
-const SVG_RAW_LIMIT: usize = 8 << 20;
-
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -136,24 +134,10 @@ fn run(cli: Cli) -> Result<()> {
         bail!("--cell must be positive and --gap/--radius not negative");
     }
 
-    let themes = match &cli.colors {
-        Some(spec) => vec![Theme::custom(spec)?],
-        None => {
-            let mut themes: Vec<Theme> = Vec::new();
-            for name in &cli.theme {
-                for t in Theme::resolve(name)? {
-                    if !themes.iter().any(|x| x.name == t.name) {
-                        themes.push(t);
-                    }
-                }
-            }
-            themes
-        }
-    };
+    let themes = pipeline::themes(&cli.theme, cli.colors.as_deref())?;
+    let (stem, format) = output_format(&cli.output, cli.format)?;
 
-    let (stem, mut format) = output_format(&cli.output, cli.format)?;
-
-    // Decode and reduce to the level grid.
+    // Decode and reduce to the cell grid.
     let t0 = Instant::now();
     let (clip, decoder) = source::decode(
         &cli.input,
@@ -166,84 +150,67 @@ fn run(cli: Cli) -> Result<()> {
             decoder: cli.decoder,
         },
     )?;
-    let decoded_frames = clip.frames.len();
-    let mapping = Mapping { invert: cli.invert, dither: cli.dither, ..cli.mapping.mapping() };
-    let anim = normalize(&clip, &mapping);
-    eprintln!(
-        "Read {} ({} after merging repeats) with the {decoder} decoder: {}x{} grid, {:.1}s long, took {:.2}s",
-        plural(decoded_frames, "frame"),
-        anim.frames.len(),
-        anim.cols,
-        anim.rows,
-        anim.duration_ms() / 1000.0,
-        t0.elapsed().as_secs_f64()
-    );
+    let decoded = t0.elapsed();
 
     let geometry =
         Geometry { cell: cli.cell, gap: cli.gap, radius: cli.radius.min(cli.cell / 2.0), ..Geometry::default() };
-    let opts = Options { geometry, scale: cli.scale };
-
-    // Fit the tones to each theme's colours.
-    let levels: Vec<Levels> = themes.iter().map(|t| quantize(&anim, t, &mapping)).collect();
-
-    // Pick the format once, from the first theme, so every theme matches.
-    let mut first_svg = None;
-    if format == Format::Auto {
-        let budget = SvgBudget { gzipped: cli.svg_budget * 1024, raw: SVG_RAW_LIMIT };
-        let choice = encode::choose(&levels[0], &themes[0], &geometry, &budget);
-        format = choice.format;
-        if format == Format::Svg {
-            eprintln!("Format: SVG ({} gzipped, within the {} KiB budget)", human(choice.svg_gzipped), cli.svg_budget);
-            first_svg = Some(choice.svg);
+    let settings = Settings {
+        themes,
+        mapping: Mapping { invert: cli.invert, dither: cli.dither, ..cli.mapping.mapping() },
+        format,
+        svg_budget: cli.svg_budget * 1024,
+        options: Options { geometry, scale: cli.scale },
+    };
+    let t = Instant::now();
+    let out = pipeline::render(&clip, &settings)?;
+    eprintln!(
+        "Read {} ({} after merging repeats) with the {decoder} decoder: {}x{} grid, {:.1}s long, took {:.2}s",
+        plural(clip.frames.len(), "frame"),
+        out.frames,
+        out.cols,
+        out.rows,
+        out.duration_ms / 1000.0,
+        decoded.as_secs_f64()
+    );
+    if let Some(auto) = &out.auto {
+        if out.format == Format::Svg {
+            eprintln!("Format: SVG ({} gzipped, within the {} KiB budget)", human(auto.svg_gzipped), cli.svg_budget);
         } else {
             eprintln!(
                 "Format: WebP (the SVG would be {} gzipped / {} raw, over the {} KiB budget; \
                  lower --fps or --cols, or pass --format svg to keep SVG)",
-                human(choice.svg_gzipped),
-                human(choice.svg.len()),
+                human(auto.svg_gzipped),
+                human(auto.svg_raw),
                 cli.svg_budget
             );
         }
     }
 
-    // Encode every theme in parallel.
-    let t = Instant::now();
-    let encoded: Vec<Result<Vec<u8>>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = themes
-            .iter()
-            .zip(&levels)
-            .enumerate()
-            .map(|(i, (theme, levels))| {
-                let reuse = if i == 0 { first_svg.take() } else { None };
-                let opts = &opts;
-                scope.spawn(move || match reuse {
-                    Some(svg) => Ok(svg),
-                    None => encode::encode(format, levels, theme, opts),
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().expect("encoder thread panicked")).collect()
-    });
-
     let mut written = Vec::new();
-    for (theme, data) in themes.iter().zip(encoded) {
-        let data = data?;
-        let path = output_path(&stem, theme, themes.len(), format);
+    for (theme, data) in &out.files {
+        let path = output_path(&stem, theme, out.files.len(), out.format);
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&path, &data)?;
-        let gz = if format == Format::Svg {
-            format!(", {} gzipped", human(encode::gzipped_len(&data)))
+        std::fs::write(&path, data)?;
+        let gz = if out.format == Format::Svg {
+            format!(", {} gzipped", human(encode::gzipped_len(data)))
         } else {
             String::new()
         };
         eprintln!("Wrote {} ({}{gz})", path.display(), human(data.len()));
-        written.push((theme.clone(), path));
+        written.push((theme, path.to_string_lossy().replace('\\', "/")));
     }
     eprintln!("Encoded in {:.2}s", t.elapsed().as_secs_f64());
 
-    print_markdown(&written);
+    let md = pipeline::markdown(&written);
+    println!();
+    if md.paired {
+        println!("Add this to your README to show the version matching the viewer's GitHub theme:\n");
+    } else {
+        println!("Add this to your README:\n");
+    }
+    print!("{}", md.text);
     Ok(())
 }
 
@@ -275,26 +242,6 @@ fn output_path(stem: &Path, theme: &Theme, theme_count: usize, format: Format) -
     }
     name.push(format!(".{}", format.extension()));
     PathBuf::from(name)
-}
-
-fn print_markdown(written: &[(Theme, PathBuf)]) {
-    let url = |p: &Path| p.to_string_lossy().replace('\\', "/");
-    let dark = written.iter().find(|(t, _)| t.mode() == Some("dark"));
-    let light = written.iter().find(|(t, _)| t.mode() == Some("light"));
-    println!();
-    match (dark, light) {
-        (Some((_, d)), Some((_, l))) => {
-            println!("Add this to your README to show the version matching the viewer's GitHub theme:\n");
-            println!("![Contribution graph]({}#gh-dark-mode-only)", url(d));
-            println!("![Contribution graph]({}#gh-light-mode-only)", url(l));
-        }
-        _ => {
-            println!("Add this to your README:\n");
-            for (_, p) in written {
-                println!("![Contribution graph]({})", url(p));
-            }
-        }
-    }
 }
 
 fn plural(n: usize, word: &str) -> String {

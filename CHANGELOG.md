@@ -4,6 +4,10 @@ All notable changes to this project. Versions follow [semantic versioning](https
 
 ## Unreleased
 
+### Added
+
+- A [web page](https://rohanfredriksson.github.io/GIF-to-Contribution/) that converts in the browser, with no install and no upload. It runs the same engine compiled to WebAssembly, so its SVG and GIF files are identical to the command line's. Videos are decoded by the browser, so any format it plays works without ffmpeg.
+
 ## 2.0.0 - 2026-12-14
 
 A rewrite of the Python script in Rust: much faster, smaller output, cells that match GitHub's graph, prebuilt binaries and a GitHub Action.

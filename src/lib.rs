@@ -12,10 +12,17 @@
 //! 3. [`mapping::quantize`] turns it into a [`render::Levels`] (a level 0-4
 //!    per cell) for one [`theme::Theme`].
 //! 4. [`encode::encode`] writes SVG, WebP or GIF.
+//!
+//! [`pipeline::render`] runs steps 2-4 for every theme and picks the format;
+//! the command line and the web page both use it.
+
+/// This version of the tool, as in `Cargo.toml`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod clip;
 pub mod encode;
 pub mod mapping;
+pub mod pipeline;
 pub mod render;
 pub mod source;
 pub mod theme;

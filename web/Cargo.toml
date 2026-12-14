@@ -1,0 +1,24 @@
+[package]
+name = "gif-to-contribution-web"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "The gif-to-contribution engine compiled to WebAssembly for the web page"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Pure-Rust WebP: libwebp is C and does not build for the browser.
+gif-to-contribution = { path = "..", default-features = false }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", default-features = false, features = ["std"] }
+# Must match the wasm-bindgen CLI used in web/build.sh and the Pages workflow.
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

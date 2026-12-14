@@ -7,7 +7,7 @@
 //!   decodes, resamples to the frame rate and scales to grid size itself, so
 //!   only a few kilobytes per frame are piped back.
 
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Cursor, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -40,7 +40,11 @@ pub fn decode(path: &Path, opts: &DecodeOptions) -> Result<(CellClip, &'static s
     if !path.is_file() {
         bail!("input '{}' not found", path.display());
     }
-    let builtin_format = builtin_format(path)?;
+    let data = match opts.decoder {
+        Decoder::Ffmpeg => None,
+        _ => Some(std::fs::read(path).with_context(|| format!("failed to read '{}'", path.display()))?),
+    };
+    let builtin_format = data.as_deref().and_then(builtin_format);
     let use_builtin = match opts.decoder {
         Decoder::Builtin => {
             if builtin_format.is_none() {
@@ -52,9 +56,11 @@ pub fn decode(path: &Path, opts: &DecodeOptions) -> Result<(CellClip, &'static s
         Decoder::Auto => builtin_format.is_some(),
     };
 
-    let mut clip = if use_builtin {
-        decode_builtin(path, builtin_format.unwrap(), opts)?
-    } else {
+    if use_builtin {
+        let name = path.display().to_string();
+        return Ok((decode_bytes(data.as_deref().unwrap_or_default(), &name, opts)?, "built-in"));
+    }
+    let clip = {
         if !ffmpeg_available() {
             bail!(
                 "'{}' needs ffmpeg to decode, and ffmpeg was not found on PATH.\n\
@@ -67,25 +73,41 @@ pub fn decode(path: &Path, opts: &DecodeOptions) -> Result<(CellClip, &'static s
     if clip.frames.is_empty() {
         bail!("no frames decoded from '{}' (check --start/--end)", path.display());
     }
-    if use_builtin {
-        trim(&mut clip, opts.start, opts.end);
+    Ok((clip, "ffmpeg"))
+}
+
+/// Whether the built-in decoder reads this data (GIF, PNG, WebP or JPEG).
+pub fn is_builtin_format(data: &[u8]) -> bool {
+    builtin_format(data).is_some()
+}
+
+/// Decode an image or animation held in memory with the built-in decoder,
+/// applying `opts` (grid size, frame rate cap, trimming). `name` is used in
+/// error messages.
+pub fn decode_bytes(data: &[u8], name: &str, opts: &DecodeOptions) -> Result<CellClip> {
+    let Some(format) = builtin_format(data) else {
+        bail!("'{name}' is not a GIF, PNG, WebP or JPEG image");
+    };
+    let mut clip = decode_builtin(data, name, format, opts)?;
+    if clip.frames.is_empty() {
+        bail!("no frames decoded from '{name}'");
     }
+    trim(&mut clip, opts.start, opts.end);
     if clip.frames.is_empty() {
         bail!("--start/--end leave no frames");
     }
-    Ok((clip, if use_builtin { "built-in" } else { "ffmpeg" }))
+    Ok(clip)
 }
 
-fn builtin_format(path: &Path) -> Result<Option<ImageFormat>> {
-    let reader = ImageReader::open(path)?.with_guessed_format()?;
-    Ok(reader
-        .format()
-        .filter(|f| matches!(f, ImageFormat::Gif | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Jpeg)))
+fn builtin_format(data: &[u8]) -> Option<ImageFormat> {
+    image::guess_format(data)
+        .ok()
+        .filter(|f| matches!(f, ImageFormat::Gif | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Jpeg))
 }
 
-fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Result<CellClip> {
-    let open = || -> Result<BufReader<std::fs::File>> { Ok(BufReader::new(std::fs::File::open(path)?)) };
-    let ctx = || format!("failed to decode '{}'", path.display());
+fn decode_builtin(data: &[u8], name: &str, format: ImageFormat, opts: &DecodeOptions) -> Result<CellClip> {
+    let open = || -> Result<Cursor<&[u8]>> { Ok(Cursor::new(data)) };
+    let ctx = || format!("failed to decode '{name}'");
 
     let frames: Option<Frames> = match format {
         ImageFormat::Gif => Some(GifDecoder::new(open()?).with_context(ctx)?.into_frames()),
@@ -100,13 +122,9 @@ fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Res
         _ => None,
     };
 
-    let mut clip = CellClip { cols: 0, rows: 0, frames: Vec::new() };
+    let mut clip = CellClip::new();
     let mut push = |img: &image::RgbaImage, duration_ms: f64| {
-        if clip.frames.is_empty() {
-            (clip.cols, clip.rows) = grid_size(img.width(), img.height(), opts.cols, opts.rows);
-        }
-        let c = downsample_rgba(img.as_raw(), img.width(), img.height(), clip.cols, clip.rows);
-        clip.frames.push(CellFrame { tone: c.tone, luma: c.luma, alpha: c.alpha, duration_ms });
+        clip.push_rgba(img.as_raw(), img.width(), img.height(), duration_ms, opts.cols, opts.rows);
     };
 
     match frames {
@@ -123,7 +141,7 @@ fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Res
             }
         }
         None => {
-            let img = image::open(path).with_context(ctx)?.to_rgba8();
+            let img = ImageReader::with_format(open()?, format).decode().with_context(ctx)?.to_rgba8();
             push(&img, 1000.0);
         }
     }

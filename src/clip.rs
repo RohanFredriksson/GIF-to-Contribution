@@ -52,6 +52,34 @@ pub struct Animation {
     pub frames: Vec<Frame>,
 }
 
+impl CellClip {
+    /// An empty clip; its grid size is set by the first frame pushed.
+    pub fn new() -> Self {
+        CellClip { cols: 0, rows: 0, frames: Vec::new() }
+    }
+
+    /// Add an RGBA frame (`width` x `height`), reducing it to cells right
+    /// away. The first frame sets the grid size from `cols` and `rows` (None
+    /// keeps the frame's aspect ratio); later frames are fitted to it.
+    pub fn push_rgba(&mut self, rgba: &[u8], width: u32, height: u32, duration_ms: f64, cols: u32, rows: Option<u32>) {
+        if self.frames.is_empty() {
+            (self.cols, self.rows) = grid_size(width, height, cols, rows);
+        }
+        let c = downsample_rgba(rgba, width, height, self.cols, self.rows);
+        self.frames.push(CellFrame { tone: c.tone, luma: c.luma, alpha: c.alpha, duration_ms });
+    }
+
+    pub fn duration_ms(&self) -> f64 {
+        self.frames.iter().map(|f| f.duration_ms).sum()
+    }
+}
+
+impl Default for CellClip {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Animation {
     pub fn duration_ms(&self) -> f64 {
         self.frames.iter().map(|f| f.duration_ms).sum()
