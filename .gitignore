@@ -1,2 +1,4 @@
+/target
 *.mp4
-*.gif
+/dist
+!tests/fixtures/*.mp4

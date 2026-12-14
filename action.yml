@@ -1,0 +1,69 @@
+name: GIF to Contribution Graph
+description: Turn a video or GIF into an animation that looks like the GitHub contribution graph, for your profile README.
+author: RohanFredriksson
+branding:
+  icon: grid
+  color: green
+
+inputs:
+  input:
+    description: Path to the video or animation in your repository (GIF, APNG, WebP, PNG, JPEG, or any video format ffmpeg reads).
+    required: true
+  output:
+    description: Output path. With several themes the theme name is added, e.g. contribution-dark.svg. Add an extension (.svg, .webp, .gif) to force a format.
+    default: contribution
+  theme:
+    description: Themes, comma-separated (light, dark, halloween-light, ...), or a pair (github, halloween, winter).
+    default: github
+  format:
+    description: auto, svg, webp or gif. auto picks SVG unless it would be too large.
+    default: ""
+  args:
+    description: Any other command-line options, e.g. "--fps 24 --invert --start 2 --end 8".
+    default: ""
+  commit:
+    description: "Commit and push the generated files (needs `permissions: contents: write`)."
+    default: "false"
+  commit-message:
+    description: Message for the commit when commit is true.
+    default: Update contribution graph animation
+  version:
+    description: Release of gif-to-contribution to use, e.g. v2.0.0. Defaults to the release matching the action's tag, else the latest. "source" builds it from the action's own code.
+    default: ""
+
+outputs:
+  files:
+    description: The generated files, one per line.
+    value: ${{ steps.run.outputs.files }}
+  markdown:
+    description: Markdown that shows the right file for the viewer's GitHub theme.
+    value: ${{ steps.run.outputs.markdown }}
+  format:
+    description: The format that was written (svg, webp or gif).
+    value: ${{ steps.run.outputs.format }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up gif-to-contribution
+      shell: bash
+      env:
+        G2C_VERSION_INPUT: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_FILE: ${{ inputs.input }}
+      run: bash "$ACTION_PATH/action/setup.sh"
+
+    - name: Generate contribution graph
+      id: run
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_FILE: ${{ inputs.input }}
+        OUTPUT: ${{ inputs.output }}
+        THEME: ${{ inputs.theme }}
+        FORMAT: ${{ inputs.format }}
+        EXTRA_ARGS: ${{ inputs.args }}
+        COMMIT: ${{ inputs.commit }}
+        COMMIT_MESSAGE: ${{ inputs.commit-message }}
+      run: bash "$ACTION_PATH/action/run.sh"

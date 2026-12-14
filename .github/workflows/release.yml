@@ -1,0 +1,164 @@
+name: Release
+
+# Builds ready-to-run binaries for every platform. Publishing a GitHub release
+# (tagged v<version from Cargo.toml>) attaches them to it. Changes to the
+# packaging and install scripts also run the builds, without publishing, so
+# they are tested before a release needs them.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    paths: &packaging
+      - .github/workflows/release.yml
+      - scripts/**
+      - install.sh
+      - install.ps1
+      - Cargo.toml
+      - Cargo.lock
+  pull_request:
+    paths: *packaging
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-version:
+    name: Check tag matches Cargo.toml
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare versions
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Release tag $TAG does not match Cargo.toml version $version (expected v$version)"
+            exit 1
+          fi
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: check-version
+    # Run even when check-version is skipped (non-release events).
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-latest, cross: true }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    env:
+      # Run on macOS 11 and later.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Link the C runtime statically on Windows so no Visual C++ redistributable is needed.
+      RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        run: scripts/package.sh ${{ matrix.target }}
+
+      - name: Smoke test
+        if: ${{ !matrix.cross }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          ext=""
+          case "$TARGET" in *windows*) ext=".exe" ;; esac
+          bin="target/$TARGET/release/gif-to-contribution$ext"
+          "$bin" --version
+          # The binary must not need any libraries beyond what the OS ships.
+          case "$TARGET" in
+            *linux*)
+              file "$bin"
+              file "$bin" | grep -q "static"
+              ;;
+            *darwin*)
+              otool -L "$bin"
+              if otool -L "$bin" | tail -n +2 | grep -v -e /usr/lib/ -e /System/; then
+                echo "::error::links to a library outside the OS"
+                exit 1
+              fi
+              ;;
+          esac
+
+      - name: Test install.sh
+        if: ${{ !matrix.cross && !contains(matrix.target, 'windows') }}
+        run: |
+          G2C_BASE_URL="file://$PWD/dist" G2C_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/gif-to-contribution" --version
+
+      - name: Test install.ps1
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        run: |
+          $env:G2C_BASE_URL = Join-Path $PWD 'dist'
+          $env:G2C_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
+          ./install.ps1
+          & (Join-Path $env:G2C_INSTALL_DIR 'gif-to-contribution.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Attach to release
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Combined checksums
+        working-directory: dist
+        run: cat ./*.sha256 > SHA256SUMS && cat SHA256SUMS
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Move the major version tag
+        # Workflows using the action @v2 get every 2.x release.
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            echo "Pre-release: leaving the major tag alone."
+            exit 0
+          fi
+          major="${TAG%%.*}"
+          git tag -f "$major" "$TAG"
+          git push -f origin "refs/tags/$major"

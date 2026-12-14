@@ -1,0 +1,46 @@
+[package]
+name = "gif-to-contribution"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Turn a video or GIF into an animation that looks like a GitHub contribution graph"
+license = "MIT"
+repository = "https://github.com/RohanFredriksson/GIF-to-Contribution"
+keywords = ["github", "readme", "contribution-graph", "gif", "svg"]
+categories = ["command-line-utilities", "multimedia::images"]
+# Distributed as release binaries and from git, not crates.io: the library
+# inside is not a stable interface (see src/lib.rs).
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+flate2 = "1.1.11"
+gif = "0.14.2"
+image = { version = "0.25.10", default-features = false, features = ["gif", "png", "webp", "jpeg"] }
+image-webp = "0.2.5"
+webp-animation = { version = "0.10.0", optional = true, features = ["static"] }
+
+[features]
+default = ["libwebp"]
+# Compress WebP output with libwebp (bundled C library, built from source).
+# Without it a pure-Rust encoder is used, which makes WebP files several times larger.
+libwebp = ["dep:webp-animation"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# `cargo binstall --git <repo> gif-to-contribution` downloads the prebuilt
+# release binary.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-fmt = "zip"
