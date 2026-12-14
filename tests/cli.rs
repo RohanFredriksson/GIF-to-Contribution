@@ -117,3 +117,17 @@ fn helpful_errors() {
     let (ok, _, stderr) = run(&["missing.gif", "-t", "purple"]);
     assert!(!ok && stderr.contains("unknown theme 'purple'"), "{stderr}");
 }
+
+#[test]
+fn mapping_options() {
+    let dir = temp_dir("mapping");
+    let input = sample_gif(&dir);
+    for extra in [&["--mapping", "fixed"][..], &["--mapping", "equalize"], &["--dither"], &["--invert"]] {
+        let out = dir.join("out.svg");
+        let mut args = vec![input.to_str().unwrap(), "-t", "dark", "-o", out.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let (ok, _, stderr) = run(&args);
+        assert!(ok, "{extra:?}: {stderr}");
+        assert!(std::fs::read_to_string(&out).unwrap().contains("@keyframes"), "{extra:?}");
+    }
+}

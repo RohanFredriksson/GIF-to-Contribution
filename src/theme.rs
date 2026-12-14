@@ -7,6 +7,8 @@
 
 use anyhow::{Context, Result, bail};
 
+use crate::clip::{luminance, tone_of_luminance};
+
 pub const LEVELS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,24 +87,29 @@ impl Theme {
             let c = parse_hex(hex)?;
             *level = [c[0], c[1], c[2]];
         }
-        let lum = |c: [u8; 3]| luminance(c);
         let border = match parts.get(LEVELS) {
             Some(hex) => parse_hex(hex)?,
-            None if lum(levels[0]) > 0.5 => LIGHT_BORDER,
+            None if luminance(levels[0]) > 0.5 => LIGHT_BORDER,
             None => DARK_BORDER,
         };
         Ok(Theme { name: "custom".into(), levels, border })
     }
 
-    /// Level indices ordered from darkest to brightest colour.
+    /// Where each level's colour sits on the theme's lightness scale, from 0
+    /// (its darkest colour) to 1 (its brightest), in perceived lightness (CIE L*).
     ///
-    /// Brightness bins from the video are mapped through this, so the output
-    /// looks like the source in every theme: bright pixels become bright cells,
-    /// which means level 4 on dark themes but level 0 on light ones.
-    pub fn brightness_order(&self) -> [u8; LEVELS] {
-        let mut order = [0u8, 1, 2, 3, 4];
-        order.sort_by(|&a, &b| luminance(self.levels[a as usize]).total_cmp(&luminance(self.levels[b as usize])));
-        order
+    /// Cell tones are matched to these, so the output looks like the source
+    /// in every theme: bright areas become bright cells, which means level 4
+    /// on dark themes but level 0 on light ones. The levels are not evenly
+    /// spaced, which is why matching beats splitting brightness into 5 bands.
+    pub fn tone_positions(&self) -> [f32; LEVELS] {
+        let l = self.levels.map(|c| tone_of_luminance(luminance(c)) as f32);
+        let (lo, hi) = l.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        if hi - lo < 1.0 {
+            // All the same lightness: fall back to the level order.
+            return std::array::from_fn(|i| i as f32 / (LEVELS - 1) as f32);
+        }
+        l.map(|v| (v - lo) / (hi - lo))
     }
 
     /// The border colour composited over a level's fill (for raster output,
@@ -123,15 +130,6 @@ impl Theme {
             None
         }
     }
-}
-
-/// Relative luminance (WCAG / sRGB).
-fn luminance(c: [u8; 3]) -> f32 {
-    let lin = |v: u8| {
-        let v = v as f32 / 255.0;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
 }
 
 /// Parse `#rgb`, `#rrggbb` or `#rrggbbaa`.
@@ -184,11 +182,15 @@ mod tests {
     }
 
     #[test]
-    fn brightness_order_follows_theme() {
-        // Dark theme: level 0 is darkest, level 4 brightest.
-        assert_eq!(Theme::builtin("dark").unwrap().brightness_order(), [0, 1, 2, 3, 4]);
+    fn tone_positions_follow_theme() {
+        let round = |p: [f32; LEVELS]| p.map(|v| (v * 100.0).round() / 100.0);
+        // Dark theme: level 0 darkest, level 4 brightest, unevenly spaced.
+        assert_eq!(round(Theme::builtin("dark").unwrap().tone_positions()), [0.0, 0.17, 0.46, 0.73, 1.0]);
         // Light theme: the reverse.
-        assert_eq!(Theme::builtin("light").unwrap().brightness_order(), [4, 3, 2, 1, 0]);
+        assert_eq!(round(Theme::builtin("light").unwrap().tone_positions()), [1.0, 0.89, 0.57, 0.39, 0.0]);
+        // Same-lightness colours fall back to level order.
+        let flat = Theme::custom("#808080,#808080,#808080,#808080,#808080").unwrap();
+        assert_eq!(flat.tone_positions(), [0.0, 0.25, 0.5, 0.75, 1.0]);
     }
 
     #[test]

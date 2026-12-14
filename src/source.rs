@@ -1,4 +1,4 @@
-//! Reading input into a [`LumaClip`].
+//! Reading input into a [`CellClip`].
 //!
 //! Two decoders:
 //! - **builtin**: pure Rust, no dependencies. Animated GIF, APNG and WebP, plus
@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::{AnimationDecoder, Frames, ImageFormat, ImageReader};
 
-use crate::clip::{LumaClip, LumaFrame, downsample_rgba, grid_size, limit_fps};
+use crate::clip::{CellClip, CellFrame, downsample_rgba, grid_size, limit_fps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Decoder {
@@ -36,7 +36,7 @@ pub struct DecodeOptions {
 }
 
 /// Decode `path`, returning the clip and the name of the decoder used.
-pub fn decode(path: &Path, opts: &DecodeOptions) -> Result<(LumaClip, &'static str)> {
+pub fn decode(path: &Path, opts: &DecodeOptions) -> Result<(CellClip, &'static str)> {
     if !path.is_file() {
         bail!("input '{}' not found", path.display());
     }
@@ -83,7 +83,7 @@ fn builtin_format(path: &Path) -> Result<Option<ImageFormat>> {
         .filter(|f| matches!(f, ImageFormat::Gif | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Jpeg)))
 }
 
-fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Result<LumaClip> {
+fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Result<CellClip> {
     let open = || -> Result<BufReader<std::fs::File>> { Ok(BufReader::new(std::fs::File::open(path)?)) };
     let ctx = || format!("failed to decode '{}'", path.display());
 
@@ -100,13 +100,13 @@ fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Res
         _ => None,
     };
 
-    let mut clip = LumaClip { cols: 0, rows: 0, frames: Vec::new() };
+    let mut clip = CellClip { cols: 0, rows: 0, frames: Vec::new() };
     let mut push = |img: &image::RgbaImage, duration_ms: f64| {
         if clip.frames.is_empty() {
             (clip.cols, clip.rows) = grid_size(img.width(), img.height(), opts.cols, opts.rows);
         }
-        let (luma, alpha) = downsample_rgba(img.as_raw(), img.width(), img.height(), clip.cols, clip.rows);
-        clip.frames.push(LumaFrame { luma, alpha, duration_ms });
+        let (tone, alpha) = downsample_rgba(img.as_raw(), img.width(), img.height(), clip.cols, clip.rows);
+        clip.frames.push(CellFrame { tone, alpha, duration_ms });
     };
 
     match frames {
@@ -131,7 +131,7 @@ fn decode_builtin(path: &Path, format: ImageFormat, opts: &DecodeOptions) -> Res
     Ok(clip)
 }
 
-fn trim(clip: &mut LumaClip, start: Option<f64>, end: Option<f64>) {
+fn trim(clip: &mut CellClip, start: Option<f64>, end: Option<f64>) {
     if start.is_none() && end.is_none() {
         return;
     }
@@ -200,13 +200,19 @@ fn probe(path: &Path) -> Result<Probe> {
     Ok(Probe { width, height, fps })
 }
 
-fn decode_ffmpeg(path: &Path, opts: &DecodeOptions) -> Result<LumaClip> {
+/// Pixels per cell (in each direction) that ffmpeg hands over.
+const SUBSAMPLE: u32 = 4;
+
+fn decode_ffmpeg(path: &Path, opts: &DecodeOptions) -> Result<CellClip> {
     let info = probe(path)?;
     let (cols, rows) = grid_size(info.width, info.height, opts.cols, opts.rows);
     let fps = info.fps.unwrap_or(30.0).min(opts.max_fps);
 
-    // ya8 = grey + alpha, so transparent video stays transparent.
-    let filter = format!("fps={fps},scale={cols}:{rows}:flags=area,format=ya8");
+    // ffmpeg shrinks frames to 4x the grid in RGBA (keeping transparency);
+    // the last step to one value per cell happens here, averaging in linear
+    // light, which ffmpeg's scaler does not do.
+    let (w, h) = (cols * SUBSAMPLE, rows * SUBSAMPLE);
+    let filter = format!("fps={fps},scale={w}:{h}:flags=area,format=rgba");
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-v", "error", "-nostdin"]);
     if let Some(start) = opts.start {
@@ -217,7 +223,7 @@ fn decode_ffmpeg(path: &Path, opts: &DecodeOptions) -> Result<LumaClip> {
         cmd.args(["-t", &(end - opts.start.unwrap_or(0.0)).max(0.0).to_string()]);
     }
     let mut child = cmd
-        .args(["-map", "0:v:0", "-an", "-sn", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "ya8", "-"])
+        .args(["-map", "0:v:0", "-an", "-sn", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -230,8 +236,7 @@ fn decode_ffmpeg(path: &Path, opts: &DecodeOptions) -> Result<LumaClip> {
         s
     });
 
-    let cells = (cols * rows) as usize;
-    let mut buf = vec![0u8; cells * 2];
+    let mut buf = vec![0u8; (w * h * 4) as usize];
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut frames = Vec::new();
     loop {
@@ -240,14 +245,13 @@ fn decode_ffmpeg(path: &Path, opts: &DecodeOptions) -> Result<LumaClip> {
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => return Err(e).context("reading frames from ffmpeg"),
         }
-        let luma = buf.iter().step_by(2).copied().collect();
-        let alpha = buf.iter().skip(1).step_by(2).copied().collect();
-        frames.push(LumaFrame { luma, alpha, duration_ms: 1000.0 / fps });
+        let (tone, alpha) = downsample_rgba(&buf, w, h, cols, rows);
+        frames.push(CellFrame { tone, alpha, duration_ms: 1000.0 / fps });
     }
     let status = child.wait()?;
     let errors = errors.join().unwrap_or_default();
     if !status.success() {
         bail!("ffmpeg failed to decode '{}': {}", path.display(), errors.trim());
     }
-    Ok(LumaClip { cols, rows, frames })
+    Ok(CellClip { cols, rows, frames })
 }

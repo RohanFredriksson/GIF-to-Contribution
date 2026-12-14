@@ -88,8 +88,9 @@ Brightness in the video maps to brightness in the graph, so on light themes brig
 
 ### Getting a good result
 
-- High-contrast, black-and-white videos work best.
-- `--mapping stretch` helps dim or washed-out footage by using its full brightness range; `--mapping quantile` spreads cells evenly across all five levels.
+- Clear shapes and strong contrast work best; colour is fine, only brightness is used.
+- The default (`--mapping auto`) stretches the clip's brightness range so every level gets used, which suits dim or washed-out footage too. `--mapping fixed` keeps absolute brightness (black is always the darkest level), and `--mapping equalize` spreads cells evenly across all five levels.
+- `--dither` draws in-between shades as a fixed pattern of the two nearest levels. Gradients come out smoother, but the result looks busier and less like a real contribution graph.
 - If the output is too large, lower `--fps` (default 50) or `--cols` (default 53), or trim the clip with `--start`/`--end`.
 - `--cell`, `--gap` and `--radius` change the cell geometry, and `--scale 2` makes GIF/WebP output sharp on high-DPI screens.
 
@@ -137,9 +138,11 @@ Outputs: `files` (one path per line), `markdown` and `format`. The action works 
 
 ## How it works
 
-1. Each frame is decoded and shrunk to the grid size (53 columns by default) straight away: ffmpeg does this itself for video, and a built-in decoder handles GIF, PNG and WebP. From then on a frame is only a couple of kilobytes, whatever the input resolution.
-2. Cell brightness is split into the five contribution levels, and consecutive identical frames are merged.
-3. The encoder writes only what changes. In the SVG, each cell is a `<rect>` with a CSS keyframe animation, and cells with the same timeline share one animation. GIF and WebP frames contain only the area that changed since the previous frame.
+1. Each frame is decoded and shrunk to the grid size (53 columns by default) straight away: ffmpeg does most of this for video, and a built-in decoder handles GIF, PNG and WebP. Each cell's pixels are averaged as light (in linear colour) and converted to perceived lightness, so a cell that is half black and half white gets the grey it actually looks like. From then on a frame is only a few kilobytes, whatever the input resolution.
+2. The clip's lightness range is stretched to use every level, once for the whole clip so it never pumps between frames.
+3. Each cell takes the theme colour closest to it in perceived lightness. The five colours of a theme are not evenly spaced (in the dark theme, the darker levels are close together), so this keeps the picture's tones far better than splitting brightness into five equal bands. A cell only changes level when the video clearly crosses the boundary, so noise does not make cells flicker.
+4. Consecutive identical frames are merged.
+5. The encoder writes only what changes. In the SVG, each cell is a `<rect>` with a CSS keyframe animation, and cells with the same timeline share one animation. GIF and WebP frames contain only the area that changed since the previous frame.
 
 GIF and WebP frame delays are rounded so the total running time stays exact, and are never under 20 ms (browsers slow shorter frames down to 100 ms).
 

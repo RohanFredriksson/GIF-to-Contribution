@@ -6,8 +6,8 @@ use std::io::Write as _;
 
 use anyhow::Result;
 
-use crate::clip::{Animation, integer_delays};
-use crate::render::{Geometry, Rasterizer, level_frames, palette};
+use crate::clip::integer_delays;
+use crate::render::{Geometry, LevelFrame, Levels, Rasterizer, palette};
 use crate::theme::{Theme, hex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -51,11 +51,11 @@ pub struct Options {
     pub scale: u32,
 }
 
-pub fn encode(format: Format, anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
+pub fn encode(format: Format, levels: &Levels, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
     match format {
-        Format::Auto | Format::Svg => Ok(svg(anim, theme, &opts.geometry).into_bytes()),
-        Format::Gif => gif(anim, theme, opts),
-        Format::Webp => webp(anim, theme, opts),
+        Format::Auto | Format::Svg => Ok(svg(levels, theme, &opts.geometry).into_bytes()),
+        Format::Gif => gif(levels, theme, opts),
+        Format::Webp => webp(levels, theme, opts),
     }
 }
 
@@ -74,8 +74,8 @@ pub struct AutoChoice {
 
 /// Build the SVG and measure it (GitHub serves SVG gzipped); keep it unless
 /// it is over budget.
-pub fn choose(anim: &Animation, theme: &Theme, geom: &Geometry, budget: &SvgBudget) -> AutoChoice {
-    let svg = svg(anim, theme, geom).into_bytes();
+pub fn choose(levels: &Levels, theme: &Theme, geom: &Geometry, budget: &SvgBudget) -> AutoChoice {
+    let svg = svg(levels, theme, geom).into_bytes();
     let svg_gzipped = gzipped_len(&svg);
     let format = if svg_gzipped <= budget.gzipped && svg.len() <= budget.raw { Format::Svg } else { Format::Webp };
     AutoChoice { format, svg, svg_gzipped }
@@ -94,15 +94,15 @@ pub fn gzipped_len(data: &[u8]) -> usize {
 /// animation. Cells with the same colour timeline share one animation; cells
 /// that never change are not animated. GitHub shows SVGs in READMEs as `<img>`,
 /// where CSS animation works but scripts do not, so this needs no JavaScript.
-pub fn svg(anim: &Animation, theme: &Theme, geom: &Geometry) -> String {
-    let frames = level_frames(anim, theme);
-    let cells = (anim.cols * anim.rows) as usize;
+pub fn svg(levels: &Levels, theme: &Theme, geom: &Geometry) -> String {
+    let frames = &levels.frames;
+    let cells = (levels.cols * levels.rows) as usize;
     let total_ms: f64 = frames.iter().map(|f| f.duration_ms).sum();
 
     // Start time of each frame as a percentage of the loop.
     let mut starts = Vec::with_capacity(frames.len());
     let mut t = 0.0;
-    for f in &frames {
+    for f in frames {
         starts.push(t / total_ms * 100.0);
         t += f.duration_ms;
     }
@@ -126,7 +126,7 @@ pub fn svg(anim: &Animation, theme: &Theme, geom: &Geometry) -> String {
         cell_class.push(id);
     }
 
-    let (w, h) = geom.size(anim.cols, anim.rows);
+    let (w, h) = geom.size(levels.cols, levels.rows);
     let mut s = String::with_capacity(cells * 60 + order.len() * 80);
     let _ = write!(
         s,
@@ -168,7 +168,7 @@ pub fn svg(anim: &Animation, theme: &Theme, geom: &Geometry) -> String {
     let rx = num((geom.radius - o / 2.0).max(0.0));
     let pitch = geom.pitch();
     for (i, id) in cell_class.iter().enumerate() {
-        let (c, r) = (i as u32 % anim.cols, i as u32 / anim.cols);
+        let (c, r) = (i as u32 % levels.cols, i as u32 / levels.cols);
         let _ = write!(
             s,
             r#"<rect x="{}" y="{}" width="{size}" height="{size}" rx="{rx}" class="{}"/>"#,
@@ -214,9 +214,9 @@ fn num(v: f64) -> String {
 /// bounding box of the cells that changed; everything else in that box is the
 /// transparent index, which (with "keep" disposal) leaves the previous frame
 /// showing through.
-pub fn gif(anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
-    let frames = level_frames(anim, theme);
-    let mut raster = Rasterizer::new(anim, &opts.geometry, opts.scale, 1);
+pub fn gif(levels: &Levels, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
+    let frames = &levels.frames;
+    let mut raster = Rasterizer::new(levels.cols, levels.rows, &opts.geometry, opts.scale, 1);
     let mut pal: Vec<u8> = palette(theme).into_iter().flatten().collect();
     pal.resize(16 * 3, 0); // 16 entries -> 4-bit codes
 
@@ -249,14 +249,14 @@ pub fn gif(anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
 // WebP
 
 /// Animated lossless WebP.
-pub fn webp(anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
+pub fn webp(levels: &Levels, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
     #[cfg(feature = "libwebp")]
-    return webp_libwebp(anim, theme, opts);
+    return webp_libwebp(levels, theme, opts);
     #[cfg(not(feature = "libwebp"))]
-    return webp_pure(anim, theme, opts);
+    return webp_pure(levels, theme, opts);
 }
 
-fn raster_delays_ms(frames: &[crate::render::LevelFrame]) -> Vec<u32> {
+fn raster_delays_ms(frames: &[LevelFrame]) -> Vec<u32> {
     let durations: Vec<f64> = frames.iter().map(|f| f.duration_ms.max(MIN_RASTER_FRAME_MS)).collect();
     integer_delays(&durations, 1.0, MIN_RASTER_FRAME_MS as u32)
 }
@@ -264,11 +264,11 @@ fn raster_delays_ms(frames: &[crate::render::LevelFrame]) -> Vec<u32> {
 /// libwebp's animation encoder, which picks the best sub-rectangle, blending
 /// and palette packing for each frame itself.
 #[cfg(feature = "libwebp")]
-fn webp_libwebp(anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
+fn webp_libwebp(levels: &Levels, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
     use webp_animation::{Encoder, EncoderOptions, EncodingConfig};
 
-    let frames = level_frames(anim, theme);
-    let mut raster = Rasterizer::new(anim, &opts.geometry, opts.scale, 1);
+    let frames = &levels.frames;
+    let mut raster = Rasterizer::new(levels.cols, levels.rows, &opts.geometry, opts.scale, 1);
     let colors = palette(theme);
     let (w, h) = (raster.width, raster.height);
     let options = EncoderOptions {
@@ -279,7 +279,7 @@ fn webp_libwebp(anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u
     let mut enc = Encoder::new_with_options((w, h), options).map_err(|e| anyhow::anyhow!("libwebp: {e:?}"))?;
     let mut canvas = vec![0u8; (w * h * 4) as usize];
     let mut timestamp = 0i32;
-    for (f, delay) in frames.iter().zip(raster_delays_ms(&frames)) {
+    for (f, delay) in frames.iter().zip(raster_delays_ms(frames)) {
         let Some(patch) = raster.next(&f.levels) else { continue };
         for y in 0..patch.height {
             for x in 0..patch.width {
@@ -302,12 +302,12 @@ fn webp_libwebp(anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u
 /// alpha-blended over the previous frame. The frames are compressed with the
 /// `image-webp` encoder and wrapped in the animation container here.
 #[cfg_attr(feature = "libwebp", allow(dead_code))]
-fn webp_pure(anim: &Animation, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
-    let frames = level_frames(anim, theme);
+fn webp_pure(levels: &Levels, theme: &Theme, opts: &Options) -> Result<Vec<u8>> {
+    let frames = &levels.frames;
     // WebP frame offsets are stored divided by two.
-    let mut raster = Rasterizer::new(anim, &opts.geometry, opts.scale, 2);
+    let mut raster = Rasterizer::new(levels.cols, levels.rows, &opts.geometry, opts.scale, 2);
     let colors = palette(theme);
-    let delays = raster_delays_ms(&frames);
+    let delays = raster_delays_ms(frames);
 
     let mut body = Vec::new();
     // VP8X: animation + alpha flags, canvas size.
@@ -375,17 +375,16 @@ fn chunk(out: &mut Vec<u8>, id: &[u8; 4], data: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::Frame;
     use image::AnimationDecoder;
 
-    /// A 4x3 animation: a bright cell moving along the top row, 3 frames.
-    fn sample() -> Animation {
+    /// A 4x3 animation: a level-4 cell moving along the top row, 3 frames.
+    fn sample() -> Levels {
         let frame = |lit: usize, ms| {
-            let mut bins = vec![0; 12];
-            bins[lit] = 4;
-            Frame { bins, duration_ms: ms }
+            let mut levels = vec![0; 12];
+            levels[lit] = 4;
+            LevelFrame { levels, duration_ms: ms }
         };
-        Animation { cols: 4, rows: 3, frames: vec![frame(0, 100.0), frame(1, 50.0), frame(2, 1000.0 / 30.0)] }
+        Levels { cols: 4, rows: 3, frames: vec![frame(0, 100.0), frame(1, 50.0), frame(2, 1000.0 / 30.0)] }
     }
 
     fn opts() -> Options {
@@ -425,11 +424,11 @@ mod tests {
         assert_eq!(frames[0].buffer().dimensions(), (49, 36));
         let delays: Vec<_> = frames.iter().map(|f| f.delay().numer_denom_ms()).map(|(n, d)| n / d).collect();
         assert_eq!(delays, [100, 50, 30]);
-        // Brightest light-theme colour is level 0; the lit cell's centre is that.
-        let lit = theme.levels[0];
+        // The lit cell's centre is the level 4 colour.
+        let lit = theme.levels[4];
         assert_eq!(frames[1].buffer().get_pixel(13 + 5, 5).0, [lit[0], lit[1], lit[2], 255]);
-        // Cell 0 went back to the dark level.
-        let dark = theme.levels[4];
+        // Cell 0 went back to level 0.
+        let dark = theme.levels[0];
         assert_eq!(frames[1].buffer().get_pixel(5, 5).0, [dark[0], dark[1], dark[2], 255]);
         // Gaps stay transparent.
         assert_eq!(frames[2].buffer().get_pixel(11, 5).0[3], 0);
@@ -441,7 +440,7 @@ mod tests {
         check_webp(webp_pure);
     }
 
-    fn check_webp(encoder: fn(&Animation, &Theme, &Options) -> Result<Vec<u8>>) {
+    fn check_webp(encoder: fn(&Levels, &Theme, &Options) -> Result<Vec<u8>>) {
         let theme = Theme::builtin("dark").unwrap();
         let data = encoder(&sample(), &theme, &opts()).unwrap();
         let dec = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(data)).unwrap();

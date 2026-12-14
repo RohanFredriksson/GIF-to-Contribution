@@ -5,9 +5,9 @@ use std::time::Instant;
 use anyhow::{Result, bail};
 use clap::Parser;
 
-use gif_to_contribution::clip::{Mapping, quantize};
+use gif_to_contribution::clip::{Mapping, normalize};
 use gif_to_contribution::encode::{self, Format, Options, SvgBudget};
-use gif_to_contribution::render::Geometry;
+use gif_to_contribution::render::{Geometry, Levels, quantize};
 use gif_to_contribution::source::{self, DecodeOptions, Decoder};
 use gif_to_contribution::theme::Theme;
 
@@ -66,13 +66,18 @@ struct Cli {
     #[arg(long)]
     end: Option<f64>,
 
-    /// How brightness is split into the five contribution levels.
-    #[arg(long, value_enum, default_value_t = Mapping::Linear)]
+    /// How the video's brightness is fitted to the five contribution levels.
+    #[arg(long, value_enum, default_value_t = Mapping::Auto)]
     mapping: Mapping,
 
     /// Swap bright and dark: bright areas become empty cells.
     #[arg(long)]
     invert: bool,
+
+    /// Draw in-between shades as a fixed pattern of the two nearest levels.
+    /// Smoother gradients, but a busier, less graph-like look.
+    #[arg(long)]
+    dither: bool,
 
     /// Pixel density for GIF and WebP output (2 for sharp high-DPI output).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=8))]
@@ -162,7 +167,7 @@ fn run(cli: Cli) -> Result<()> {
         },
     )?;
     let decoded_frames = clip.frames.len();
-    let anim = quantize(&clip, cli.mapping, cli.invert);
+    let anim = normalize(&clip, cli.mapping, cli.invert);
     eprintln!(
         "Read {} ({} after merging repeats) with the {decoder} decoder: {}x{} grid, {:.1}s long, took {:.2}s",
         plural(decoded_frames, "frame"),
@@ -177,11 +182,14 @@ fn run(cli: Cli) -> Result<()> {
         Geometry { cell: cli.cell, gap: cli.gap, radius: cli.radius.min(cli.cell / 2.0), ..Geometry::default() };
     let opts = Options { geometry, scale: cli.scale };
 
+    // Fit the tones to each theme's colours.
+    let levels: Vec<Levels> = themes.iter().map(|t| quantize(&anim, t, cli.dither)).collect();
+
     // Pick the format once, from the first theme, so every theme matches.
     let mut first_svg = None;
     if format == Format::Auto {
         let budget = SvgBudget { gzipped: cli.svg_budget * 1024, raw: SVG_RAW_LIMIT };
-        let choice = encode::choose(&anim, &themes[0], &geometry, &budget);
+        let choice = encode::choose(&levels[0], &themes[0], &geometry, &budget);
         format = choice.format;
         if format == Format::Svg {
             eprintln!("Format: SVG ({} gzipped, within the {} KiB budget)", human(choice.svg_gzipped), cli.svg_budget);
@@ -202,13 +210,14 @@ fn run(cli: Cli) -> Result<()> {
     let encoded: Vec<Result<Vec<u8>>> = std::thread::scope(|scope| {
         let handles: Vec<_> = themes
             .iter()
+            .zip(&levels)
             .enumerate()
-            .map(|(i, theme)| {
+            .map(|(i, (theme, levels))| {
                 let reuse = if i == 0 { first_svg.take() } else { None };
-                let (anim, opts) = (&anim, &opts);
+                let opts = &opts;
                 scope.spawn(move || match reuse {
                     Some(svg) => Ok(svg),
-                    None => encode::encode(format, anim, theme, opts),
+                    None => encode::encode(format, levels, theme, opts),
                 })
             })
             .collect();
